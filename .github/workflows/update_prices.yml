@@ -1,0 +1,45 @@
+name: Update NSE Prices
+
+on:
+  workflow_dispatch:
+  schedule:
+    # NSE market hours (Mon–Fri): 09:15 IST (03:45 UTC) to 15:30 IST (10:00 UTC), every 30 min, plus EOD at 16:00 IST (10:30 UTC)
+    - cron: '45 3 * * 1-5'
+    - cron: '15,45 4-9 * * 1-5'
+    - cron: '15,30 10 * * 1-5'
+
+permissions:
+  contents: write
+
+jobs:
+  update-prices:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Fetch latest NSE LTPs
+        run: python scripts/fetch_prices.py
+
+      - name: Commit and push updated prices if changed
+        run: |
+          if git diff --quiet data/prices.json; then
+            echo "No price changes detected; skipping commit."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/prices.json
+          git commit -m "chore(prices): update NSE LTPs [skip ci]"
+          git push

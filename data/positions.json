@@ -1,0 +1,54 @@
+[
+  {
+    "id": "pos-powergrid",
+    "symbol": "POWERGRID",
+    "entryDate": "2026-12-09",
+    "quantity": 300,
+    "buyPrice": 312.50,
+    "ownMargin": 23437.50,
+    "marginMode": "pct",
+    "marginPercent": 25.00,
+    "annualRate": 15.49,
+    "charges": 265.00,
+    "manualLtp": 328.40
+  },
+  {
+    "id": "pos-cams",
+    "symbol": "CAMS",
+    "entryDate": "2026-12-16",
+    "quantity": 25,
+    "buyPrice": 4180.00,
+    "ownMargin": 31350.00,
+    "marginMode": "pct",
+    "marginPercent": 30.00,
+    "annualRate": 15.49,
+    "charges": 310.00,
+    "manualLtp": 4312.60
+  },
+  {
+    "id": "pos-reliance",
+    "symbol": "RELIANCE",
+    "entryDate": "2026-12-01",
+    "quantity": 60,
+    "buyPrice": 1320.00,
+    "ownMargin": 19800.00,
+    "marginMode": "inr",
+    "marginPercent": 25.00,
+    "annualRate": 15.49,
+    "charges": 240.00,
+    "manualLtp": 1328.50
+  },
+  {
+    "id": "pos-hdfcbank",
+    "symbol": "HDFCBANK",
+    "entryDate": "2026-12-12",
+    "quantity": 50,
+    "buyPrice": 1740.00,
+    "ownMargin": 21750.00,
+    "marginMode": "pct",
+    "marginPercent": 25.00,
+    "annualRate": 15.49,
+    "charges": 255.00,
+    "manualLtp": 1782.25
+  }
+]

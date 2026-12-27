@@ -41,7 +41,7 @@
   --accent-fg: #38bdf8;
   --accent-solid: #0ea5e9;
   --accent-hover: #38bdf8;
-  --accent-ink: #04131d;
+  --accent-ink: #04131c;
   --accent-bg: rgba(56, 189, 248, 0.12);
 
   /* Typography */
@@ -74,6 +74,11 @@ body {
   min-block-size: 100dvh;
   background-color: var(--bg-canvas);
   color: var(--text-primary);
+}
+
+/* Read-only Share Mode hides all owner mutation controls cleanly */
+body.is-share-mode .owner-only {
+  display: none !important;
 }
 
 h1, h2, h3, p {
@@ -164,6 +169,7 @@ code, pre, .mono {
   font-weight: 700;
   letter-spacing: 0.07em;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.45rem;
   line-height: 1.15;
@@ -179,6 +185,22 @@ code, pre, .mono {
   border: 1px solid rgba(56, 189, 248, 0.35);
   border-radius: var(--radius-xs);
   padding: 0.1rem 0.38rem;
+}
+
+.share-mode-badge {
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--profit-fg);
+  background-color: var(--profit-bg);
+  border: 1px solid var(--profit-border);
+  border-radius: var(--radius-xs);
+  padding: 0.12rem 0.46rem;
+}
+
+.share-mode-badge[hidden] {
+  display: none;
 }
 
 .brand-sub {
@@ -214,15 +236,8 @@ code, pre, .mono {
 }
 
 .status-chip {
-  cursor: pointer;
   font-family: var(--font-mono);
   font-weight: 600;
-  transition: border-color 0.15s ease, background-color 0.15s ease;
-}
-
-.status-chip:hover {
-  border-color: var(--border-strong);
-  background-color: var(--bg-elevated);
 }
 
 .status-dot {
@@ -398,6 +413,131 @@ code, pre, .mono {
 }
 
 /* ==========================================================================
+   Share Tracker Popover (native popover + progressive CSS Anchor Positioning)
+   ========================================================================== */
+
+@supports not selector(:popover-open) {
+  [popover]:not(.\:popover-open) {
+    display: none;
+  }
+}
+
+.share-popover {
+  padding: 0.9rem 1rem;
+  inline-size: min(390px, calc(100vw - 1.5rem));
+  background-color: var(--bg-elevated);
+  color: var(--text-primary);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-modal);
+  opacity: 0;
+  transition-property: opacity, transform, display, overlay;
+  transition-duration: 0.16s;
+  transition-timing-function: ease-out;
+  transition-behavior: allow-discrete;
+}
+
+.share-popover:is(:popover-open, .\:popover-open) {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  opacity: 1;
+}
+
+@starting-style {
+  .share-popover:is(:popover-open, .\:popover-open) {
+    opacity: 0;
+  }
+}
+
+/* Anchor beneath the Share Tracker trigger when supported */
+@supports (position-area: block-end) {
+  .share-popover {
+    inset: auto;
+    margin: 0.45rem 0 0;
+    position-area: block-end span-inline-start;
+    position-try-fallbacks: flip-inline, flip-block, flip-block flip-inline;
+  }
+}
+
+/* Fallback when anchor positioning is unavailable: clean centered overlay */
+@supports not (position-area: block-end) {
+  .share-popover {
+    position: fixed;
+    inset-block-start: 4.5rem;
+    inset-inline: 0;
+    margin-inline: auto;
+  }
+}
+
+.share-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.share-popover-title {
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.share-popover-tag {
+  font-size: 0.64rem;
+  font-weight: 600;
+  padding: 0.1rem 0.36rem;
+  color: var(--profit-fg);
+  background-color: var(--profit-bg);
+  border: 1px solid var(--profit-border);
+  border-radius: var(--radius-xs);
+}
+
+.share-popover-desc {
+  font-size: 0.73rem;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.share-popover-desc code {
+  color: var(--accent-fg);
+  font-size: 0.7rem;
+}
+
+.share-url-row {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.share-url-input {
+  flex: 1;
+  min-inline-size: 0;
+  font-size: 0.74rem;
+  padding: 0.36rem 0.52rem;
+}
+
+.share-popover-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding-block-start: 0.45rem;
+  border-block-start: 1px solid var(--border-subtle);
+  font-size: 0.69rem;
+}
+
+.share-preview-link {
+  color: var(--accent-fg);
+  text-decoration: none;
+  font-weight: 600;
+}
+
+.share-preview-link:hover {
+  text-decoration: underline;
+}
+
+/* ==========================================================================
    Main Content & Summary KPI Strip
    ========================================================================== */
 
@@ -504,9 +644,8 @@ code, pre, .mono {
 .kpi-sub {
   font-size: 0.71rem;
   color: var(--text-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
 }
 
 .kpi-roi-pill {
@@ -773,6 +912,10 @@ code, pre, .mono {
   min-inline-size: 1280px;
 }
 
+.is-share-mode .terminal-table {
+  min-inline-size: 1200px;
+}
+
 .terminal-table thead {
   position: sticky;
   inset-block-start: 0;
@@ -871,6 +1014,8 @@ th[aria-sort="descending"] .sort-indicator {
   letter-spacing: 0;
   font-size: 0.8rem;
   padding: 0.54rem 0.68rem;
+  border-block-end: 1px solid var(--border-subtle);
+  vertical-align: middle;
 }
 
 .terminal-table tbody tr:hover td,
@@ -887,11 +1032,6 @@ th[aria-sort="descending"] .sort-indicator {
   vertical-align: middle;
   color: var(--text-primary);
   transition: background-color 0.1s ease;
-}
-
-.terminal-table tbody th.cell-symbol {
-  border-block-end: 1px solid var(--border-subtle);
-  vertical-align: middle;
 }
 
 .cell-primary {
@@ -1027,7 +1167,8 @@ tbody tr {
 
 /* Responsive stacked card layout on narrow containers */
 @container (width < 720px) {
-  .terminal-table {
+  .terminal-table,
+  .is-share-mode .terminal-table {
     min-inline-size: 0;
   }
 
@@ -1107,6 +1248,10 @@ tbody tr {
   .terminal-table tbody td[data-label="Hurdle Status"] {
     border-block-end: 0;
     justify-content: center;
+  }
+
+  .is-share-mode .terminal-table tbody td[data-label="Hurdle Status"] {
+    grid-column: span 2;
   }
 
   .terminal-table tfoot {
@@ -1273,6 +1418,7 @@ dialog.modal[open]:where(:not([data-closing]))::backdrop {
 }
 
 .modal-lg { inline-size: 680px; }
+.modal-md { inline-size: 560px; }
 .modal-sm { inline-size: 420px; }
 
 .modal-header {
@@ -1295,6 +1441,11 @@ dialog.modal[open]:where(:not([data-closing]))::backdrop {
   font-size: 0.76rem;
   color: var(--text-muted);
   margin-block-start: 0.16rem;
+}
+
+.modal-sub code {
+  color: var(--accent-fg);
+  font-size: 0.72rem;
 }
 
 dialog form {
@@ -1496,7 +1647,7 @@ dialog form {
 /* Toggles inside Settings */
 .toggles-field {
   justify-content: center;
-  gap: 0.5rem;
+  gap: 0.4rem;
 }
 
 .toggle-row {
@@ -1517,6 +1668,11 @@ dialog form {
   flex: none;
 }
 
+.toggle-row code {
+  color: var(--accent-fg);
+  font-size: 0.72rem;
+}
+
 .sync-status-box {
   padding: 0.52rem 0.72rem;
   font-size: 0.73rem;
@@ -1524,10 +1680,6 @@ dialog form {
   border: 1px solid var(--border-subtle);
   background-color: var(--bg-input);
   color: var(--text-secondary);
-}
-
-.sync-status-box[hidden] {
-  display: none;
 }
 
 .sync-status-box[data-tone="profit"] {
@@ -1542,22 +1694,13 @@ dialog form {
   color: var(--loss-fg);
 }
 
-/* Snippet & copy button */
-.snippet-section,
+/* Data tools */
 .data-tools {
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
   padding-block-start: 0.65rem;
   border-block-start: 1px solid var(--border-subtle);
-}
-
-.snippet-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 0.6rem;
 }
 
 .snippet-title {
@@ -1570,8 +1713,7 @@ dialog form {
 .snippet-desc {
   font-size: 0.72rem;
   color: var(--text-muted);
-  margin-block-start: 0.16rem;
-  max-inline-size: 56ch;
+  line-height: 1.45;
 }
 
 .snippet-desc code {
@@ -1579,28 +1721,17 @@ dialog form {
   font-size: 0.7rem;
 }
 
-.code-block {
-  margin: 0;
-  padding: 0.7rem 0.85rem;
-  max-block-size: 190px;
-  overflow: auto;
-  font-size: 0.7rem;
-  line-height: 1.5;
-  color: #cfe0f5;
-  background-color: var(--bg-input);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-xs);
-}
-
+/* Copy button & tooltip bubble */
 .copy {
   position: relative;
   display: inline-flex;
   align-items: center;
+  flex: none;
 }
 
 .copy-button {
   min-inline-size: 24px;
-  min-block-size: 26px;
+  min-block-size: 28px;
 }
 
 .copy-icon {
@@ -1613,6 +1744,7 @@ dialog form {
 
 .copy-button[data-copied] {
   color: var(--profit-fg);
+  background-color: var(--profit-bg);
   border-color: var(--profit-border);
 }
 
@@ -1622,6 +1754,7 @@ dialog form {
 
 .copy-button[data-failed] {
   color: var(--loss-fg);
+  background-color: var(--loss-bg);
   border-color: var(--loss-border);
 }
 
@@ -1713,11 +1846,6 @@ dialog form {
   transition-behavior: allow-discrete;
 }
 
-.toast-item[popover] {
-  position: static;
-  opacity: 1;
-}
-
 @starting-style {
   .toast-item {
     opacity: 0;
@@ -1752,7 +1880,8 @@ dialog form {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .toast-item {
+  .toast-item,
+  .share-popover {
     transition-duration: 0.08s;
   }
 }

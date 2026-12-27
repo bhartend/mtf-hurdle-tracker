@@ -1,59 +1,31 @@
 /* ==========================================================================
-   MTF Hurdle Tracker — Client-Side State, Math Engine & Live LTP Sync
-   Pure vanilla ES6+, zero dependencies, localStorage persistence.
+   MTF Hurdle Tracker — Client-Side State, Math Engine & Shared Repo Sync
+   Pure vanilla ES6+, zero dependencies.
+   Supports:
+     - Normal Mode (Owner): loads ./data/positions.json baseline + localStorage edits
+     - Share Mode (?share=view): read-only view straight from repo JSON files
    ========================================================================== */
 
 'use strict';
 
 const STORAGE_KEYS = {
-  positions: 'mtf_hurdle_positions_v1',
-  settings: 'mtf_hurdle_settings_v1',
-  liveCache: 'mtf_hurdle_live_cache_v1',
-  meta: 'mtf_hurdle_meta_v1',
+  positions: 'mtf_hurdle_positions_v2',
+  settings: 'mtf_hurdle_settings_v2',
+};
+
+const DATA_URLS = {
+  positions: './data/positions.json',
+  prices: './data/prices.json',
 };
 
 const DEFAULT_RATE = 15.49;
 
 const DEFAULT_SETTINGS = {
-  apiUrl: '',
   defaultRate: DEFAULT_RATE,
   useLive: true,
-  autoSync: true,
 };
 
-const APPS_SCRIPT_SNIPPET = `/**
- * MTF Hurdle Tracker — Google Apps Script Live LTP Feed
- * Sheet setup:
- *   Row 1 headers : A1 = Symbol | B1 = LTP | C1 = Notes (optional)
- *   Row 2 onward  : A2 = POWERGRID | B2 = =IF(A2="","",GOOGLEFINANCE("NSE:"&A2))
- * Deploy: Deploy -> New deployment -> Web app -> Execute as: Me -> Who has access: Anyone
- */
-function doGet(e) {
-  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheets()[0];
-  const lastRow = sheet.getLastRow();
-  const prices = {};
-
-  if (lastRow >= 2) {
-    const rows = sheet.getRange(2, 1, lastRow - 1, 2).getValues();
-    for (let i = 0; i < rows.length; i++) {
-      const rawSymbol = String(rows[i][0] || '').trim().toUpperCase().replace(/^NSE:/i, '');
-      const rawPrice = rows[i][1];
-      if (!rawSymbol) continue;
-
-      const parsed = typeof rawPrice === 'number'
-        ? rawPrice
-        : parseFloat(String(rawPrice).replace(/[^0-9.-]/g, ''));
-
-      if (Number.isFinite(parsed) && parsed > 0) {
-        prices[rawSymbol] = Math.round(parsed * 100) / 100;
-      }
-    }
-  }
-
-  return ContentService
-    .createTextOutput(JSON.stringify(prices))
-    .setMimeType(ContentService.MimeType.JSON);
-}`;
+const isShareMode = new URLSearchParams(window.location.search).get('share') === 'view';
 
 /* ==========================================================================
    Formatters (Strict 2-decimal precision, Indian numbering system)
@@ -108,7 +80,6 @@ function formatSignedPct(value) {
 
 /* ==========================================================================
    Location-Agnostic Calendar Date Utilities (zero DST / timezone drift)
-   Uses Temporal.PlainDate when available; otherwise UTC midnight from Y-M-D.
    ========================================================================== */
 
 function getTodayISO() {
@@ -120,15 +91,6 @@ function getTodayISO() {
   const m = String(now.getMonth() + 1).padStart(2, '0');
   const d = String(now.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
-}
-
-function addDaysISO(isoDate, deltaDays) {
-  if (typeof Temporal !== 'undefined' && Temporal.PlainDate) {
-    return Temporal.PlainDate.from(isoDate).add({ days: deltaDays }).toString();
-  }
-  const [y, m, d] = isoDate.split('-').map(Number);
-  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
-  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
 }
 
 function isValidISODate(str) {
@@ -164,54 +126,6 @@ function normalizeSymbol(raw) {
 function makeId() {
   if (crypto?.randomUUID) return crypto.randomUUID();
   return `pos_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
-}
-
-/* ==========================================================================
-   Sample Seed Positions (relative to today so math stays realistic)
-   ========================================================================== */
-
-function buildSamplePositions(todayISO) {
-  return [
-    {
-      id: makeId(),
-      symbol: 'POWERGRID',
-      entryDate: addDaysISO(todayISO, -18),
-      quantity: 300,
-      buyPrice: 312.50,
-      ownMargin: 23437.50,
-      marginMode: 'pct',
-      marginPercent: 25.00,
-      annualRate: 15.49,
-      charges: 265.00,
-      manualLtp: 328.40,
-    },
-    {
-      id: makeId(),
-      symbol: 'CAMS',
-      entryDate: addDaysISO(todayISO, -11),
-      quantity: 25,
-      buyPrice: 4180.00,
-      ownMargin: 31350.00,
-      marginMode: 'pct',
-      marginPercent: 30.00,
-      annualRate: 15.49,
-      charges: 310.00,
-      manualLtp: 4312.60,
-    },
-    {
-      id: makeId(),
-      symbol: 'RELIANCE',
-      entryDate: addDaysISO(todayISO, -26),
-      quantity: 60,
-      buyPrice: 1320.00,
-      ownMargin: 19800.00,
-      marginMode: 'inr',
-      marginPercent: 25.00,
-      annualRate: 15.49,
-      charges: 240.00,
-      manualLtp: 1328.50,
-    },
-  ];
 }
 
 /* ==========================================================================
@@ -347,7 +261,7 @@ function computePortfolioSummary(rows) {
 }
 
 /* ==========================================================================
-   Persistence (localStorage)
+   Persistence & Sanitization
    ========================================================================== */
 
 function safeReadJSON(key, fallback) {
@@ -381,7 +295,7 @@ function sanitizePosition(raw) {
   const ownMargin = Number(raw.ownMargin);
   const annualRate = raw.annualRate === undefined ? DEFAULT_RATE : Number(raw.annualRate);
   const charges = raw.charges === undefined ? 0 : Number(raw.charges);
-  const manualLtp = Number(raw.manualLtp);
+  const manualLtp = Number(raw.manualLtp ?? buyPrice);
 
   if (!Number.isFinite(quantity) || quantity <= 0) return null;
   if (!Number.isFinite(buyPrice) || buyPrice <= 0) return null;
@@ -402,13 +316,13 @@ function sanitizePosition(raw) {
     symbol,
     entryDate,
     quantity,
-    buyPrice,
-    ownMargin: clampedMargin,
+    buyPrice: Math.round(buyPrice * 100) / 100,
+    ownMargin: Math.round(clampedMargin * 100) / 100,
     marginMode,
-    marginPercent,
-    annualRate,
-    charges,
-    manualLtp,
+    marginPercent: Math.round(marginPercent * 100) / 100,
+    annualRate: Math.round(annualRate * 100) / 100,
+    charges: Math.round(charges * 100) / 100,
+    manualLtp: Math.round(manualLtp * 100) / 100,
   };
 }
 
@@ -416,11 +330,37 @@ function sanitizeSettings(raw) {
   if (!raw || typeof raw !== 'object') return { ...DEFAULT_SETTINGS };
   const rate = Number(raw.defaultRate);
   return {
-    apiUrl: typeof raw.apiUrl === 'string' ? raw.apiUrl.trim() : '',
-    defaultRate: Number.isFinite(rate) && rate >= 0 && rate <= 100 ? rate : DEFAULT_RATE,
+    defaultRate: Number.isFinite(rate) && rate >= 0 && rate <= 100 ? Math.round(rate * 100) / 100 : DEFAULT_RATE,
     useLive: typeof raw.useLive === 'boolean' ? raw.useLive : true,
-    autoSync: typeof raw.autoSync === 'boolean' ? raw.autoSync : true,
   };
+}
+
+function parsePriceMap(rawPrices) {
+  const out = {};
+  if (!rawPrices || typeof rawPrices !== 'object' || Array.isArray(rawPrices)) return out;
+  for (const [key, val] of Object.entries(rawPrices)) {
+    const sym = normalizeSymbol(key);
+    const num = Number(val);
+    if (sym && Number.isFinite(num) && num > 0) {
+      out[sym] = Math.round(num * 100) / 100;
+    }
+  }
+  return out;
+}
+
+function positionsSignature(list) {
+  return JSON.stringify(
+    list.map((p) => ({
+      symbol: normalizeSymbol(p.symbol),
+      entryDate: p.entryDate,
+      quantity: Number(p.quantity),
+      buyPrice: Math.round(Number(p.buyPrice) * 100) / 100,
+      ownMargin: Math.round(Number(p.ownMargin) * 100) / 100,
+      annualRate: Math.round(Number(p.annualRate) * 100) / 100,
+      charges: Math.round(Number(p.charges) * 100) / 100,
+      manualLtp: Math.round(Number(p.manualLtp) * 100) / 100,
+    }))
+  );
 }
 
 /* ==========================================================================
@@ -429,76 +369,33 @@ function sanitizeSettings(raw) {
 
 const state = {
   todayISO: getTodayISO(),
+  isShareMode,
   positions: [],
+  repoPositions: [],
+  repoLoaded: false,
   settings: { ...DEFAULT_SETTINGS },
   livePrices: {},
-  liveMeta: { lastSyncAt: null, matchedCount: 0, lastError: null },
-  meta: { isSample: false, sampleBannerDismissed: false },
+  priceMeta: { lastUpdated: null, count: 0, error: null },
   filterStatus: 'all', // 'all' | 'clearing' | 'bleeding'
   searchQuery: '',
   sort: { colIndex: 0, type: 'text', direction: 'ascending' },
   marginMode: 'inr',
-  syncing: false,
+  refreshing: false,
 };
 
-function loadInitialState() {
-  state.todayISO = getTodayISO();
-  state.settings = sanitizeSettings(safeReadJSON(STORAGE_KEYS.settings, DEFAULT_SETTINGS));
-
-  const cachedLive = safeReadJSON(STORAGE_KEYS.liveCache, null);
-  if (cachedLive && typeof cachedLive === 'object') {
-    state.livePrices = cachedLive.prices && typeof cachedLive.prices === 'object' ? cachedLive.prices : {};
-    state.liveMeta = {
-      lastSyncAt: cachedLive.lastSyncAt || null,
-      matchedCount: Number(cachedLive.matchedCount) || 0,
-      lastError: cachedLive.lastError || null,
-    };
-  }
-
-  const storedMeta = safeReadJSON(STORAGE_KEYS.meta, null);
-  if (storedMeta && typeof storedMeta === 'object') {
-    state.meta = {
-      isSample: Boolean(storedMeta.isSample),
-      sampleBannerDismissed: Boolean(storedMeta.sampleBannerDismissed),
-    };
-  }
-
-  const rawPositions = localStorage.getItem(STORAGE_KEYS.positions);
-  if (rawPositions === null) {
-    // First-time visit: seed realistic sample book
-    state.positions = buildSamplePositions(state.todayISO);
-    state.meta = { isSample: true, sampleBannerDismissed: false };
-    persistPositions();
-    persistMeta();
-  } else {
-    try {
-      const parsed = JSON.parse(rawPositions);
-      state.positions = Array.isArray(parsed) ? parsed.map(sanitizePosition).filter(Boolean) : [];
-    } catch {
-      state.positions = [];
-    }
-  }
-}
-
 function persistPositions() {
+  if (state.isShareMode) return;
   safeWriteJSON(STORAGE_KEYS.positions, state.positions);
 }
 
 function persistSettings() {
+  if (state.isShareMode) return;
   safeWriteJSON(STORAGE_KEYS.settings, state.settings);
 }
 
-function persistLiveCache() {
-  safeWriteJSON(STORAGE_KEYS.liveCache, {
-    prices: state.livePrices,
-    lastSyncAt: state.liveMeta.lastSyncAt,
-    matchedCount: state.liveMeta.matchedCount,
-    lastError: state.liveMeta.lastError,
-  });
-}
-
-function persistMeta() {
-  safeWriteJSON(STORAGE_KEYS.meta, state.meta);
+function hasLocalOverrides() {
+  if (state.isShareMode || !state.repoLoaded) return false;
+  return positionsSignature(state.positions) !== positionsSignature(state.repoPositions);
 }
 
 /* ==========================================================================
@@ -506,15 +403,23 @@ function persistMeta() {
    ========================================================================== */
 
 const dom = {
+  shareModeBadge: document.getElementById('share-mode-badge'),
   asOfDate: document.getElementById('as-of-date'),
   feedStatusChip: document.getElementById('feed-status-chip'),
   feedStatusText: document.getElementById('feed-status-text'),
-  syncBtn: document.getElementById('sync-btn'),
-  syncBtnLabel: document.getElementById('sync-btn-label'),
+  refreshBtn: document.getElementById('refresh-btn'),
+  refreshBtnLabel: document.getElementById('refresh-btn-label'),
+  shareBtn: document.getElementById('share-btn'),
+  sharePopover: document.getElementById('share-popover'),
+  shareUrlInput: document.getElementById('share-url-input'),
+  shareUpdatedMeta: document.getElementById('share-updated-meta'),
+  sharePreviewLink: document.getElementById('share-preview-link'),
   exportBtn: document.getElementById('export-btn'),
   importBtn: document.getElementById('import-btn'),
   importFileInput: document.getElementById('import-file-input'),
+  settingsBtn: document.getElementById('settings-btn'),
   addPositionBtn: document.getElementById('add-position-btn'),
+  footerModeNote: document.getElementById('footer-mode-note'),
 
   // KPIs
   kpiOwnMargin: document.getElementById('kpi-own-margin'),
@@ -539,9 +444,9 @@ const dom = {
   meterBleedingBar: document.getElementById('meter-bleeding-bar'),
 
   // Banners
-  sampleBanner: document.getElementById('sample-banner'),
-  clearSamplesBtn: document.getElementById('clear-samples-btn'),
-  dismissSampleBannerBtn: document.getElementById('dismiss-sample-banner-btn'),
+  localEditsBanner: document.getElementById('local-edits-banner'),
+  bannerExportBtn: document.getElementById('banner-export-btn'),
+  bannerResetRepoBtn: document.getElementById('banner-reset-repo-btn'),
   syncBanner: document.getElementById('sync-banner'),
   syncBannerText: document.getElementById('sync-banner-text'),
   dismissSyncBannerBtn: document.getElementById('dismiss-sync-banner-btn'),
@@ -561,7 +466,7 @@ const dom = {
   emptyTitle: document.getElementById('empty-title'),
   emptySub: document.getElementById('empty-sub'),
   emptyAddBtn: document.getElementById('empty-add-btn'),
-  emptySampleBtn: document.getElementById('empty-sample-btn'),
+  emptyResetBtn: document.getElementById('empty-reset-btn'),
 
   // Position Dialog
   positionDialog: document.getElementById('position-dialog'),
@@ -597,16 +502,13 @@ const dom = {
   // Settings Dialog
   settingsDialog: document.getElementById('settings-dialog'),
   settingsForm: document.getElementById('settings-form'),
-  settingApiUrl: document.getElementById('setting-api-url'),
   settingDefaultRate: document.getElementById('setting-default-rate'),
   settingUseLive: document.getElementById('setting-use-live'),
-  settingAutoSync: document.getElementById('setting-auto-sync'),
   settingsSyncStatus: document.getElementById('settings-sync-status'),
-  settingsSaveSyncBtn: document.getElementById('settings-save-sync-btn'),
-  appsScriptSnippet: document.getElementById('apps-script-snippet'),
+  settingsRefreshBtn: document.getElementById('settings-refresh-btn'),
   settingsExportBtn: document.getElementById('settings-export-btn'),
   settingsImportBtn: document.getElementById('settings-import-btn'),
-  settingsLoadSamplesBtn: document.getElementById('settings-load-samples-btn'),
+  settingsResetRepoBtn: document.getElementById('settings-reset-repo-btn'),
   settingsClearAllBtn: document.getElementById('settings-clear-all-btn'),
 
   // Confirm Dialog
@@ -621,6 +523,126 @@ const dom = {
 };
 
 /* ==========================================================================
+   Share URL Builder
+   ========================================================================== */
+
+function buildShareUrl() {
+  const url = new URL(window.location.href);
+  url.searchParams.set('share', 'view');
+  url.hash = '';
+  return url.toString();
+}
+
+function updateSharePopover() {
+  const shareUrl = buildShareUrl();
+  dom.shareUrlInput.value = shareUrl;
+  dom.sharePreviewLink.href = shareUrl;
+  dom.shareUpdatedMeta.textContent = state.priceMeta.lastUpdated
+    ? `Prices: ${state.priceMeta.lastUpdated}`
+    : 'Prices: awaiting feed';
+}
+
+/* ==========================================================================
+   Fetch Shared Repo Files (data/positions.json & data/prices.json)
+   ========================================================================== */
+
+async function fetchRepoJSON(basePath) {
+  const bust = `${basePath}?t=${Date.now()}`;
+  const res = await fetch(bust, { cache: 'no-store' });
+  if (!res.ok) {
+    throw new Error(`Failed to fetch ${basePath} (HTTP ${res.status})`);
+  }
+  return res.json();
+}
+
+async function loadRepoData({ isInitial = false, notify = false } = {}) {
+  state.refreshing = true;
+  renderHeaderMeta();
+
+  let positionsError = null;
+  let pricesError = null;
+
+  const [posResult, priceResult] = await Promise.allSettled([
+    fetchRepoJSON(DATA_URLS.positions),
+    fetchRepoJSON(DATA_URLS.prices),
+  ]);
+
+  if (posResult.status === 'fulfilled') {
+    const raw = posResult.value;
+    const list = Array.isArray(raw) ? raw : raw?.positions;
+    if (Array.isArray(list)) {
+      state.repoPositions = list.map(sanitizePosition).filter(Boolean);
+      state.repoLoaded = true;
+    } else {
+      positionsError = 'data/positions.json must be a JSON array.';
+    }
+  } else {
+    positionsError = posResult.reason?.message || 'Could not load data/positions.json.';
+  }
+
+  if (priceResult.status === 'fulfilled') {
+    const raw = priceResult.value;
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      const prices = parsePriceMap(raw.prices);
+      state.livePrices = prices;
+      state.priceMeta = {
+        lastUpdated: typeof raw.lastUpdated === 'string' && raw.lastUpdated.trim()
+          ? raw.lastUpdated.trim()
+          : null,
+        count: Object.keys(prices).length,
+        error: null,
+      };
+    } else {
+      pricesError = 'data/prices.json returned unexpected format.';
+    }
+  } else {
+    pricesError = priceResult.reason?.message || 'Could not load data/prices.json.';
+    state.priceMeta.error = pricesError;
+  }
+
+  // Decide which positions to display
+  if (state.isShareMode) {
+    if (!positionsError) {
+      state.positions = state.repoPositions.map((p) => ({ ...p }));
+    }
+  } else if (isInitial) {
+    const rawLocal = localStorage.getItem(STORAGE_KEYS.positions);
+    if (rawLocal === null) {
+      state.positions = state.repoPositions.map((p) => ({ ...p }));
+    } else {
+      try {
+        const parsed = JSON.parse(rawLocal);
+        state.positions = Array.isArray(parsed) ? parsed.map(sanitizePosition).filter(Boolean) : [];
+      } catch {
+        state.positions = state.repoPositions.map((p) => ({ ...p }));
+      }
+    }
+  } else if (!hasLocalOverrides() && !positionsError) {
+    // No local divergence -> keep synced with repo baseline
+    state.positions = state.repoPositions.map((p) => ({ ...p }));
+  }
+
+  state.refreshing = false;
+  updateSharePopover();
+  renderAll();
+  renderSettingsSyncStatus();
+
+  if (notify) {
+    if (pricesError || positionsError) {
+      const detail = [pricesError, positionsError].filter(Boolean).join(' · ');
+      showSyncBanner(`Feed refresh warning — ${detail}`, 'error');
+      showToast('Could not refresh repo JSON files.', 'loss');
+    } else {
+      const stamp = state.priceMeta.lastUpdated ? ` (${state.priceMeta.lastUpdated})` : '';
+      showSyncBanner(`Loaded ${state.priceMeta.count} NSE quote(s) from data/prices.json${stamp}.`, 'success');
+      showToast('Prices refreshed from repo feed.', 'profit');
+    }
+  } else if (isInitial && state.isShareMode && positionsError) {
+    showSyncBanner(`Unable to load shared portfolio: ${positionsError}`, 'error');
+  }
+}
+
+/* ==========================================================================
    Rendering
    ========================================================================== */
 
@@ -633,39 +655,41 @@ function createEl(tag, className, text) {
 
 function renderHeaderMeta() {
   dom.asOfDate.textContent = state.todayISO;
+  dom.shareModeBadge.hidden = !state.isShareMode;
 
-  if (state.syncing) {
+  if (state.isShareMode) {
+    dom.footerModeNote.textContent = state.priceMeta.lastUpdated
+      ? `Read-only shared view · Updated ${state.priceMeta.lastUpdated}`
+      : 'Read-only shared view · GitHub Pages';
+  } else {
+    dom.footerModeNote.textContent = 'Owner mode · Edits saved locally, export positions.json to publish';
+  }
+
+  if (state.refreshing) {
     dom.feedStatusChip.dataset.state = 'syncing';
-    dom.feedStatusText.textContent = 'SYNCING...';
-    dom.syncBtn.disabled = true;
-    dom.syncBtn.classList.add('is-spinning');
-    dom.syncBtnLabel.textContent = 'Syncing...';
+    dom.feedStatusText.textContent = 'LOADING FEED...';
+    dom.refreshBtn.disabled = true;
+    dom.refreshBtn.classList.add('is-spinning');
+    dom.refreshBtnLabel.textContent = 'Refreshing...';
     return;
   }
 
-  dom.syncBtn.disabled = false;
-  dom.syncBtn.classList.remove('is-spinning');
-  dom.syncBtnLabel.textContent = 'Sync Live Prices';
+  dom.refreshBtn.disabled = false;
+  dom.refreshBtn.classList.remove('is-spinning');
+  dom.refreshBtnLabel.textContent = 'Refresh Prices';
 
-  if (!state.settings.apiUrl) {
+  if (!state.settings.useLive && !state.isShareMode) {
     dom.feedStatusChip.dataset.state = 'manual';
     dom.feedStatusText.textContent = 'MANUAL LTP';
-  } else if (!state.settings.useLive) {
-    dom.feedStatusChip.dataset.state = 'manual';
-    dom.feedStatusText.textContent = 'LIVE FEED OFF';
-  } else if (state.liveMeta.lastError) {
+  } else if (state.priceMeta.error && state.priceMeta.count === 0) {
     dom.feedStatusChip.dataset.state = 'error';
-    dom.feedStatusText.textContent = 'SYNC ERROR';
-  } else if (state.liveMeta.lastSyncAt) {
-    const dt = new Date(state.liveMeta.lastSyncAt);
-    const hhmm = Number.isNaN(dt.getTime())
-      ? ''
-      : ` ${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
+    dom.feedStatusText.textContent = 'FEED UNAVAILABLE';
+  } else if (state.priceMeta.lastUpdated) {
     dom.feedStatusChip.dataset.state = 'live';
-    dom.feedStatusText.textContent = `LIVE${hhmm}`;
+    dom.feedStatusText.textContent = `UPDATED ${state.priceMeta.lastUpdated}`;
   } else {
     dom.feedStatusChip.dataset.state = 'manual';
-    dom.feedStatusText.textContent = 'NOT SYNCED';
+    dom.feedStatusText.textContent = 'MANUAL LTP';
   }
 }
 
@@ -678,8 +702,7 @@ function renderSummary(summary) {
 
   dom.kpiDailyBurn.textContent = '';
   dom.kpiDailyBurn.append(formatINR(summary.dailyBurn));
-  const unitSpan = createEl('span', 'kpi-unit', '/day');
-  dom.kpiDailyBurn.append(unitSpan);
+  dom.kpiDailyBurn.append(createEl('span', 'kpi-unit', '/day'));
   dom.kpiDailyBurnSub.textContent = `${formatINR(summary.dailyBurn * 30)} / 30 days est.`;
 
   dom.kpiCumInterest.textContent = formatINR(summary.cumInterest);
@@ -722,13 +745,12 @@ function buildPositionRow(m) {
   const symTop = createEl('div', 'symbol-row');
   symTop.append(createEl('span', 'symbol-name', m.symbol));
   const tag = createEl('span', m.ltpSource === 'live' ? 'src-tag is-live' : 'src-tag', m.ltpSource === 'live' ? 'LIVE' : 'MAN');
-  tag.title = m.ltpSource === 'live' ? 'Price from Google Apps Script live feed' : 'Manual LTP override';
+  tag.title = m.ltpSource === 'live' ? 'Price from data/prices.json (yfinance)' : 'Manual LTP fallback';
   symTop.append(tag);
   thSym.append(symTop);
   thSym.append(createEl('span', 'cell-sub mono', m.entryDate));
   tr.append(thSym);
 
-  // Helper to append numeric td cleanly
   const addNumCell = (label, rawVal, primary, sub = '', toneClass = '') => {
     const td = createEl('td', `col-num ${toneClass}`.trim());
     td.dataset.label = label;
@@ -739,36 +761,23 @@ function buildPositionRow(m) {
     return td;
   };
 
-  // 1: Qty
   addNumCell('Qty', m.quantity, qtyFormatter.format(m.quantity));
-  // 2: Buy Price
   addNumCell('Buy ₹', m.buyPrice, formatPrice(m.buyPrice));
-  // 3: LTP
-  addNumCell('LTP ₹', m.ltp, formatPrice(m.ltp), m.ltpSource === 'live' ? 'Live feed' : 'Manual');
-  // 4: Position Value
+  addNumCell('LTP ₹', m.ltp, formatPrice(m.ltp), m.ltpSource === 'live' ? 'Repo feed' : 'Manual');
   addNumCell('Pos. Value', m.positionValue, formatINR(m.positionValue));
-  // 5: Own Margin
   addNumCell('Own Margin', m.ownMargin, formatINR(m.ownMargin), formatPct(m.marginPct));
-  // 6: Funded
   addNumCell('Funded', m.fundedAmount, formatINR(m.fundedAmount), `${formatPct(m.annualRate)} p.a.`);
-  // 7: Days Held
   addNumCell('Days', m.daysHeld, String(m.daysHeld), m.daysHeld === 1 ? 'min 1d' : 'cal. days');
-  // 8: Daily Int.
   addNumCell('Daily Int.', m.dailyInterest, formatINR(m.dailyInterest), `₹${formatPrice(m.dailyBeCreep)}/sh`, m.dailyInterest > 0 ? 'text-loss' : '');
-  // 9: Cum. Int.
   addNumCell('Cum. Int.', m.cumulativeInterest, formatINR(m.cumulativeInterest), '', m.cumulativeInterest > 0 ? 'text-loss' : '');
-  // 10: Total Friction
   addNumCell('Friction', m.totalFriction, formatINR(m.totalFriction), `Tax: ${formatINR(m.charges)}`, m.totalFriction > 0 ? 'text-loss' : '');
-  // 11: Break-Even
-  const beSub = `${formatSignedPct(m.distanceToBePct)} vs BE`;
-  addNumCell('Break-Even', m.breakEvenPrice, formatPrice(m.breakEvenPrice), beSub);
-  // 12: Gross P&L
+  addNumCell('Break-Even', m.breakEvenPrice, formatPrice(m.breakEvenPrice), `${formatSignedPct(m.distanceToBePct)} vs BE`);
+
   const grossTone = cleanZero(m.grossPnl) > 0 ? 'text-profit' : cleanZero(m.grossPnl) < 0 ? 'text-loss' : '';
   addNumCell('Gross P&L', m.grossPnl, formatSignedINR(m.grossPnl), '', grossTone);
-  // 13: Net Real P&L
+
   const netTone = m.isClearing ? 'text-profit' : 'text-loss';
   addNumCell('Net Real P&L', m.netRealPnl, formatSignedINR(m.netRealPnl), '', netTone);
-  // 14: Net ROI %
   addNumCell('Net ROI %', m.netRoiPct, formatSignedPct(m.netRoiPct), `${inrFormatter.format(m.leverage)}x lev.`, netTone);
 
   // 15: Hurdle Status Badge
@@ -776,14 +785,14 @@ function buildPositionRow(m) {
   tdStatus.dataset.label = 'Hurdle Status';
   tdStatus.dataset.value = m.statusSortKey;
   const badge = createEl('span', `status-badge ${m.isClearing ? 'badge-profit' : 'badge-loss'}`);
-  badge.append(createEl('span', 'badge-dot'));
-  badge.append(m.statusLabel);
-  badge.firstChild.setAttribute('aria-hidden', 'true');
+  const dot = createEl('span', 'badge-dot');
+  dot.setAttribute('aria-hidden', 'true');
+  badge.append(dot, m.statusLabel);
   tdStatus.append(badge);
   tr.append(tdStatus);
 
-  // 16: Actions
-  const tdAct = createEl('td', 'col-actions');
+  // 16: Actions (hidden automatically in Share Mode)
+  const tdAct = createEl('td', 'col-actions owner-only');
   tdAct.dataset.label = 'Actions';
   const wrap = createEl('div', 'row-actions');
 
@@ -824,9 +833,7 @@ function renderFooterTotals(rows) {
   let totalQty = 0;
   for (const r of rows) totalQty += r.quantity;
 
-  const addFoot = (text, cls = 'col-num') => {
-    tr.append(createEl('td', cls, text));
-  };
+  const addFoot = (text, cls = 'col-num') => tr.append(createEl('td', cls, text));
 
   addFoot(qtyFormatter.format(totalQty));
   addFoot('—');
@@ -843,7 +850,7 @@ function renderFooterTotals(rows) {
   addFoot(formatSignedINR(s.netPnl), `col-num ${cleanZero(s.netPnl) > 0 ? 'text-profit' : 'text-loss'}`);
   addFoot(formatSignedPct(s.netRoiPct), `col-num ${cleanZero(s.netPnl) > 0 ? 'text-profit' : 'text-loss'}`);
   addFoot(`${s.clearingCount}C / ${s.bleedingCount}B`, 'col-left');
-  addFoot('', 'col-actions');
+  addFoot('', 'col-actions owner-only');
 
   dom.tfoot.append(tr);
 }
@@ -884,16 +891,16 @@ function sortRowObjects(rows) {
 function renderAll() {
   renderHeaderMeta();
 
+  const effectiveSettings = state.isShareMode ? { ...state.settings, useLive: true } : state.settings;
   const allMetrics = state.positions.map((pos) =>
-    computePositionMetrics(pos, state.todayISO, state.settings, state.livePrices)
+    computePositionMetrics(pos, state.todayISO, effectiveSettings, state.livePrices)
   );
   const fullSummary = computePortfolioSummary(allMetrics);
   renderSummary(fullSummary);
 
-  // Sample banner visibility
-  dom.sampleBanner.hidden = !(state.meta.isSample && !state.meta.sampleBannerDismissed && state.positions.length > 0);
+  // Show local-edits reminder only in Owner Mode when book diverges from repo
+  dom.localEditsBanner.hidden = !hasLocalOverrides();
 
-  // Filter pill counts
   dom.countAll.textContent = String(allMetrics.length);
   dom.countClearing.textContent = String(fullSummary.clearingCount);
   dom.countBleeding.textContent = String(fullSummary.bleedingCount);
@@ -904,7 +911,6 @@ function renderAll() {
     pill.setAttribute('aria-pressed', String(active));
   }
 
-  // Apply search & status filter
   const q = state.searchQuery.trim().toUpperCase();
   const filtered = allMetrics.filter((m) => {
     if (state.filterStatus === 'clearing' && !m.isClearing) return false;
@@ -916,7 +922,6 @@ function renderAll() {
   const sorted = sortRowObjects(filtered);
   dom.visibleCountLabel.textContent = `Showing ${sorted.length} of ${allMetrics.length}`;
 
-  // Rebuild tbody
   const frag = document.createDocumentFragment();
   for (const m of sorted) {
     frag.append(buildPositionRow(m));
@@ -924,19 +929,22 @@ function renderAll() {
   dom.tbody.replaceChildren(frag);
   renderFooterTotals(sorted);
 
-  // Empty state handling
   if (allMetrics.length === 0) {
     dom.emptyState.hidden = false;
-    dom.emptyTitle.textContent = 'No MTF positions tracked yet';
-    dom.emptySub.textContent = 'Add your first NSE Margin Trading Facility trade to compute daily interest burn, total friction, and true break-even price.';
+    dom.emptyTitle.textContent = state.isShareMode
+      ? 'No shared MTF positions published'
+      : 'No MTF positions tracked yet';
+    dom.emptySub.textContent = state.isShareMode
+      ? 'The repository file data/positions.json is currently empty.'
+      : 'Add your first NSE Margin Trading Facility trade or reload baseline positions from data/positions.json.';
     dom.emptyAddBtn.hidden = false;
-    dom.emptySampleBtn.hidden = false;
+    dom.emptyResetBtn.hidden = !state.repoLoaded || state.repoPositions.length === 0;
   } else if (sorted.length === 0) {
     dom.emptyState.hidden = false;
     dom.emptyTitle.textContent = 'No positions match current filters';
-    dom.emptySub.textContent = 'Clear the symbol filter or switch back to "All" to view your active MTF trades.';
+    dom.emptySub.textContent = 'Clear the symbol filter or switch back to "All" to view active MTF trades.';
     dom.emptyAddBtn.hidden = true;
-    dom.emptySampleBtn.hidden = true;
+    dom.emptyResetBtn.hidden = true;
   } else {
     dom.emptyState.hidden = true;
   }
@@ -949,11 +957,8 @@ function renderAll() {
 function reorderNodes(container, orderedRows) {
   const canMoveBefore = typeof container.moveBefore === 'function';
   for (const row of orderedRows) {
-    if (canMoveBefore) {
-      container.moveBefore(row, null);
-    } else {
-      container.appendChild(row);
-    }
+    if (canMoveBefore) container.moveBefore(row, null);
+    else container.appendChild(row);
   }
 }
 
@@ -997,12 +1002,9 @@ function handleTableSort(button) {
 }
 
 dom.table.addEventListener('command', (event) => {
-  if (event.command === '--sort') {
-    handleTableSort(event.source);
-  }
+  if (event.command === '--sort') handleTableSort(event.source);
 });
 
-// Fallback only when Invoker Commands are unsupported
 if (!('commandForElement' in HTMLButtonElement.prototype)) {
   for (const button of dom.table.tHead.querySelectorAll('button[command="--sort"]')) {
     button.addEventListener('click', () => handleTableSort(button));
@@ -1010,7 +1012,7 @@ if (!('commandForElement' in HTMLButtonElement.prototype)) {
 }
 
 /* ==========================================================================
-   Dialog Helpers (closedby fallback + top-layer exit animation fallback)
+   Dialog & Popover Helpers + Fallbacks
    ========================================================================== */
 
 let supportsDisplayTransition;
@@ -1050,23 +1052,38 @@ async function closeModalSmooth(dialog) {
   dialog.close();
 }
 
-// Fallback for declarative show-modal / close commands when unsupported
+// Fallback for declarative command buttons (show-modal, close, toggle-popover)
 if (!('commandForElement' in HTMLButtonElement.prototype)) {
   document.addEventListener('click', (event) => {
     const btn = event.target.closest('button[command][commandfor]');
     if (!btn) return;
     const cmd = btn.getAttribute('command');
     const target = document.getElementById(btn.getAttribute('commandfor'));
-    if (!(target instanceof HTMLDialogElement)) return;
-    if (cmd === 'show-modal' && !target.open) {
+    if (!target) return;
+    if (cmd === 'show-modal' && target instanceof HTMLDialogElement && !target.open) {
       target.showModal();
-    } else if (cmd === 'close' && target.open) {
+    } else if (cmd === 'close' && target instanceof HTMLDialogElement && target.open) {
       closeModalSmooth(target);
+    } else if (cmd === 'toggle-popover' && typeof target.togglePopover === 'function') {
+      target.togglePopover();
     }
   });
 }
 
-// Fallback light dismiss when <dialog closedby="any"> is unsupported
+// Conditional fallback if native Popover API is unavailable
+if (!Object.hasOwn(HTMLElement.prototype, 'popover')) {
+  dom.shareBtn.addEventListener('click', () => {
+    dom.sharePopover.classList.toggle(':popover-open');
+    updateSharePopover();
+  });
+}
+
+dom.shareBtn.addEventListener('click', updateSharePopover);
+dom.sharePopover.addEventListener('beforetoggle', (e) => {
+  if (e.newState === 'open') updateSharePopover();
+});
+
+// Fallback light dismiss for <dialog closedby="any">
 if (!('closedBy' in HTMLDialogElement.prototype)) {
   const isOutsideDialog = (e, dialog) => {
     const r = dialog.getBoundingClientRect();
@@ -1084,7 +1101,6 @@ if (!('closedBy' in HTMLDialogElement.prototype)) {
   }
 }
 
-// Reset returnValue on close & animate Esc cancel smoothly
 for (const dialog of document.querySelectorAll('dialog')) {
   dialog.addEventListener('cancel', (event) => {
     event.preventDefault();
@@ -1120,7 +1136,7 @@ dom.confirmDialog.addEventListener('close', () => {
 });
 
 /* ==========================================================================
-   Add / Edit Position Modal Logic
+   Add / Edit Position Modal Logic (Owner Mode)
    ========================================================================== */
 
 function setMarginMode(mode, convertCurrentValue = true) {
@@ -1135,11 +1151,8 @@ function setMarginMode(mode, convertCurrentValue = true) {
   dom.marginAffix.textContent = state.marginMode === 'pct' ? '%' : '₹';
   dom.posMarginInput.placeholder = state.marginMode === 'pct' ? '25.00' : '25000.00';
 
-  if (state.marginMode === 'pct') {
-    dom.posMarginInput.max = '100';
-  } else {
-    dom.posMarginInput.removeAttribute('max');
-  }
+  if (state.marginMode === 'pct') dom.posMarginInput.max = '100';
+  else dom.posMarginInput.removeAttribute('max');
 
   if (convertCurrentValue && prevMode !== state.marginMode) {
     const qty = Number(dom.posQty.value) || 0;
@@ -1149,11 +1162,9 @@ function setMarginMode(mode, convertCurrentValue = true) {
 
     if (posVal > 0 && Number.isFinite(currentVal) && currentVal > 0) {
       if (state.marginMode === 'pct') {
-        const pct = Math.min(100, (currentVal / posVal) * 100);
-        dom.posMarginInput.value = pct.toFixed(2);
+        dom.posMarginInput.value = Math.min(100, (currentVal / posVal) * 100).toFixed(2);
       } else {
-        const inr = (Math.min(100, currentVal) / 100) * posVal;
-        dom.posMarginInput.value = inr.toFixed(2);
+        dom.posMarginInput.value = ((Math.min(100, currentVal) / 100) * posVal).toFixed(2);
       }
     }
   }
@@ -1184,11 +1195,9 @@ function updatePositionPreview() {
     } else {
       dom.marginConvertedHint.classList.remove('text-loss');
       const funded = posVal - ownMargin;
-      if (state.marginMode === 'pct') {
-        dom.marginConvertedHint.textContent = `${formatPct(pct)} of ${formatINR(posVal)} = ${formatINR(ownMargin)} · Funded: ${formatINR(funded)}`;
-      } else {
-        dom.marginConvertedHint.textContent = `${formatPct(pct)} of ${formatINR(posVal)} · Funded: ${formatINR(funded)}`;
-      }
+      dom.marginConvertedHint.textContent = state.marginMode === 'pct'
+        ? `${formatPct(pct)} of ${formatINR(posVal)} = ${formatINR(ownMargin)} · Funded: ${formatINR(funded)}`
+        : `${formatPct(pct)} of ${formatINR(posVal)} · Funded: ${formatINR(funded)}`;
     }
   } else {
     dom.marginConvertedHint.classList.remove('text-loss');
@@ -1216,7 +1225,6 @@ function updatePositionPreview() {
     return;
   }
 
-  // Preview uses manual LTP input directly (since user may be overriding it)
   const m = computePositionMetrics(
     {
       id: 'preview',
@@ -1248,6 +1256,7 @@ function updatePositionPreview() {
 }
 
 function openAddPositionModal() {
+  if (state.isShareMode) return;
   dom.posFormError.hidden = true;
   dom.positionForm.reset();
   dom.posId.value = '';
@@ -1263,6 +1272,7 @@ function openAddPositionModal() {
 }
 
 function openEditPositionModal(id) {
+  if (state.isShareMode) return;
   const pos = state.positions.find((p) => p.id === id);
   if (!pos) return;
 
@@ -1301,6 +1311,7 @@ function showFormError(msg) {
 
 dom.positionForm.addEventListener('submit', (event) => {
   event.preventDefault();
+  if (state.isShareMode) return;
   dom.posFormError.hidden = true;
 
   const symbol = normalizeSymbol(dom.posSymbol.value);
@@ -1367,7 +1378,7 @@ dom.positionForm.addEventListener('submit', (event) => {
     symbol,
     entryDate,
     quantity,
-    buyPrice,
+    buyPrice: Math.round(buyPrice * 100) / 100,
     ownMargin: Math.round(clampedMargin * 100) / 100,
     marginMode: state.marginMode,
     marginPercent: Math.min(100, Math.round(pct * 100) / 100),
@@ -1381,20 +1392,14 @@ dom.positionForm.addEventListener('submit', (event) => {
     if (idx !== -1) state.positions[idx] = payload;
   } else {
     state.positions.push(payload);
-    if (state.meta.isSample) {
-      state.meta.sampleBannerDismissed = false;
-    }
   }
 
-  state.meta.isSample = false;
   persistPositions();
-  persistMeta();
   renderAll();
   closeModalSmooth(dom.positionDialog);
   showToast(existingId ? `Updated ${symbol}.` : `Added ${symbol} to MTF book.`, 'profit');
 });
 
-// Wire live modal preview
 for (const input of [dom.posSymbol, dom.posEntryDate, dom.posQty, dom.posBuyPrice, dom.posMarginInput, dom.posRate, dom.posCharges, dom.posManualLtp]) {
   input.addEventListener('input', updatePositionPreview);
 }
@@ -1405,42 +1410,34 @@ dom.marginModeInr.addEventListener('click', () => setMarginMode('inr', true));
 dom.marginModePct.addEventListener('click', () => setMarginMode('pct', true));
 
 /* ==========================================================================
-   Settings & Live Google Apps Script Sync
+   Settings Modal
    ========================================================================== */
 
 function populateSettingsModal() {
-  dom.settingApiUrl.value = state.settings.apiUrl;
   dom.settingDefaultRate.value = state.settings.defaultRate.toFixed(2);
   dom.settingUseLive.checked = state.settings.useLive;
-  dom.settingAutoSync.checked = state.settings.autoSync;
   renderSettingsSyncStatus();
 }
 
 function renderSettingsSyncStatus() {
   const box = dom.settingsSyncStatus;
-  if (!state.settings.apiUrl) {
-    box.hidden = true;
-    return;
-  }
-  box.hidden = false;
-  if (state.syncing) {
+  if (state.refreshing) {
     box.dataset.tone = 'neutral';
-    box.textContent = 'Syncing live prices from Google Apps Script...';
+    box.textContent = 'Refreshing data/positions.json and data/prices.json...';
     return;
   }
-  if (state.liveMeta.lastError) {
+  if (state.priceMeta.error && state.priceMeta.count === 0) {
     box.dataset.tone = 'loss';
-    box.textContent = `Last sync error: ${state.liveMeta.lastError}`;
+    box.textContent = `Price feed unavailable (${state.priceMeta.error}). Showing Manual LTP fallback.`;
     return;
   }
-  if (state.liveMeta.lastSyncAt) {
+  if (state.priceMeta.lastUpdated) {
     box.dataset.tone = 'profit';
-    const dt = new Date(state.liveMeta.lastSyncAt);
-    box.textContent = `Last synced ${dt.toLocaleString()} · ${state.liveMeta.matchedCount} symbol price(s) loaded.`;
+    box.textContent = `data/prices.json · Last updated ${state.priceMeta.lastUpdated} · ${state.priceMeta.count} quote(s) available.`;
     return;
   }
   box.dataset.tone = 'neutral';
-  box.textContent = 'Endpoint saved. Click "Save & Sync Now" or "Sync Live Prices" to fetch quotes.';
+  box.textContent = 'No automated prices loaded yet. Run the GitHub Actions workflow to populate data/prices.json.';
 }
 
 function showSyncBanner(message, tone = 'success') {
@@ -1449,148 +1446,20 @@ function showSyncBanner(message, tone = 'success') {
   dom.syncBannerText.textContent = message;
 }
 
-function parsePricePayload(data) {
-  const out = {};
-  if (!data || typeof data !== 'object' || Array.isArray(data)) return out;
-  for (const [key, val] of Object.entries(data)) {
-    const sym = normalizeSymbol(key);
-    if (!sym) continue;
-    const num = typeof val === 'number'
-      ? val
-      : parseFloat(String(val ?? '').replace(/[^0-9.-]/g, ''));
-    if (Number.isFinite(num) && num > 0) {
-      out[sym] = Math.round(num * 100) / 100;
-    }
-  }
-  return out;
-}
-
-async function syncLivePrices({ silent = false } = {}) {
-  const url = state.settings.apiUrl.trim();
-  if (!url) {
-    if (!silent) {
-      populateSettingsModal();
-      dom.settingsDialog.showModal();
-      dom.settingApiUrl.focus();
-      showToast('Paste your Google Apps Script Web App URL to sync live prices.', 'loss');
-    }
-    return;
-  }
-
-  let parsedUrl;
-  try {
-    parsedUrl = new URL(url);
-    if (!['https:', 'http:'].includes(parsedUrl.protocol)) throw new Error('Invalid protocol');
-  } catch {
-    state.liveMeta.lastError = 'Invalid URL. Must start with https://';
-    persistLiveCache();
-    renderHeaderMeta();
-    renderSettingsSyncStatus();
-    if (!silent) showSyncBanner('Sync failed: Google Apps Script URL must be a valid https:// URL.', 'error');
-    return;
-  }
-
-  state.syncing = true;
-  renderHeaderMeta();
-  renderSettingsSyncStatus();
-
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 12_000);
-
-  try {
-    // Simple GET without custom headers to stay CORS-friendly with Google Apps Script
-    const response = await fetch(parsedUrl.toString(), {
-      method: 'GET',
-      cache: 'no-store',
-      signal: controller.signal,
-    });
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status} ${response.statusText || ''}`.trim());
-    }
-    const text = await response.text();
-    let json;
-    try {
-      json = JSON.parse(text);
-    } catch {
-      throw new Error('Endpoint did not return valid JSON. Verify Web App access is set to "Anyone".');
-    }
-
-    const prices = parsePricePayload(json);
-    const totalSymbolsInFeed = Object.keys(prices).length;
-    if (totalSymbolsInFeed === 0) {
-      throw new Error('JSON returned no valid positive prices. Check GOOGLEFINANCE formulas in column B.');
-    }
-
-    state.livePrices = prices;
-    state.liveMeta = {
-      lastSyncAt: new Date().toISOString(),
-      matchedCount: totalSymbolsInFeed,
-      lastError: null,
-    };
-    persistLiveCache();
-
-    const matchedPositions = state.positions.filter((p) => Number.isFinite(prices[normalizeSymbol(p.symbol)])).length;
-    const missingPositions = state.positions.length - matchedPositions;
-    const msg = missingPositions > 0
-      ? `Synced ${totalSymbolsInFeed} quote(s). Updated ${matchedPositions}/${state.positions.length} positions (${missingPositions} using Manual LTP fallback).`
-      : `Synced ${totalSymbolsInFeed} live NSE quote(s). All ${matchedPositions} position(s) updated.`;
-
-    if (!silent) {
-      showSyncBanner(msg, 'success');
-      showToast(`Live prices synced (${matchedPositions}/${state.positions.length} matched).`, 'profit');
-    }
-  } catch (err) {
-    const errMsg = err?.name === 'AbortError'
-      ? 'Request timed out after 12s.'
-      : (err?.message || 'Network or CORS error.');
-    state.liveMeta.lastError = errMsg;
-    persistLiveCache();
-    if (!silent) {
-      showSyncBanner(`Live sync failed — keeping Manual LTP fallback. (${errMsg})`, 'error');
-      showToast('Live sync failed. Using Manual LTP values.', 'loss');
-    }
-  } finally {
-    clearTimeout(timeoutId);
-    state.syncing = false;
-    renderAll();
-    renderSettingsSyncStatus();
-  }
-}
-
-function saveSettingsFromForm() {
-  const rate = Number(dom.settingDefaultRate.value);
-  state.settings = {
-    apiUrl: dom.settingApiUrl.value.trim(),
-    defaultRate: Number.isFinite(rate) && rate >= 0 && rate <= 100 ? Math.round(rate * 100) / 100 : DEFAULT_RATE,
-    useLive: dom.settingUseLive.checked,
-    autoSync: dom.settingAutoSync.checked,
-  };
-  persistSettings();
-  renderAll();
-  renderSettingsSyncStatus();
-}
-
-dom.settingsDialog.addEventListener('beforetoggle', () => {
-  if (!dom.settingsDialog.open) populateSettingsModal();
-});
-document.getElementById('settings-btn').addEventListener('click', populateSettingsModal);
-dom.feedStatusChip.addEventListener('click', populateSettingsModal);
+dom.settingsBtn.addEventListener('click', populateSettingsModal);
+dom.settingsRefreshBtn.addEventListener('click', () => loadRepoData({ notify: true }));
 
 dom.settingsForm.addEventListener('submit', (event) => {
   event.preventDefault();
-  saveSettingsFromForm();
+  const rate = Number(dom.settingDefaultRate.value);
+  state.settings = {
+    defaultRate: Number.isFinite(rate) && rate >= 0 && rate <= 100 ? Math.round(rate * 100) / 100 : DEFAULT_RATE,
+    useLive: dom.settingUseLive.checked,
+  };
+  persistSettings();
+  renderAll();
   closeModalSmooth(dom.settingsDialog);
   showToast('Settings saved.', 'profit');
-});
-
-dom.settingsSaveSyncBtn.addEventListener('click', async () => {
-  saveSettingsFromForm();
-  if (!state.settings.apiUrl) {
-    dom.settingApiUrl.focus();
-    showToast('Enter a Google Apps Script JSON URL first.', 'loss');
-    return;
-  }
-  await syncLivePrices({ silent: false });
 });
 
 /* ==========================================================================
@@ -1651,9 +1520,7 @@ async function copyTargetText(button, target) {
 
 if ('CommandEvent' in window) {
   document.addEventListener('command', (event) => {
-    if (event.command === '--copy') {
-      copyTargetText(event.source, event.target);
-    }
+    if (event.command === '--copy') copyTargetText(event.source, event.target);
   }, true);
 } else {
   document.addEventListener('click', (event) => {
@@ -1666,47 +1533,41 @@ if ('CommandEvent' in window) {
 }
 
 /* ==========================================================================
-   Export / Import JSON Backup
+   Export / Import positions.json & Reset to Repo
    ========================================================================== */
 
-function exportBackup() {
-  const payload = {
-    app: 'mtf-hurdle-tracker',
-    version: 1,
-    exportedAt: new Date().toISOString(),
-    settings: state.settings,
-    positions: state.positions,
-  };
-  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+function exportPositionsJson() {
+  // Export clean array drop-in ready for data/positions.json in the GitHub repo
+  const blob = new Blob([JSON.stringify(state.positions, null, 2) + '\n'], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `mtf-hurdle-backup-${state.todayISO}.json`;
+  a.download = 'positions.json';
   document.body.appendChild(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-  showToast(`Exported ${state.positions.length} position(s) to JSON.`, 'profit');
+  showToast(`Exported ${state.positions.length} position(s) as positions.json.`, 'profit');
 }
 
 async function handleImportFile(file) {
-  if (!file) return;
+  if (!file || state.isShareMode) return;
   try {
     const text = await file.text();
     const parsed = JSON.parse(text);
     const rawList = Array.isArray(parsed) ? parsed : parsed?.positions;
     if (!Array.isArray(rawList)) {
-      throw new Error('JSON must contain a "positions" array.');
+      throw new Error('JSON must be a positions array (or contain a "positions" array).');
     }
 
     const cleaned = rawList.map(sanitizePosition).filter(Boolean);
     if (rawList.length > 0 && cleaned.length === 0) {
-      throw new Error('No valid MTF positions found in backup file.');
+      throw new Error('No valid MTF positions found in file.');
     }
 
     if (state.positions.length > 0) {
       const ok = await askConfirm({
-        title: 'Import JSON Backup?',
+        title: 'Import positions.json?',
         message: `Replace your current ${state.positions.length} position(s) with ${cleaned.length} position(s) from "${file.name}"?`,
         confirmLabel: 'Replace Book',
       });
@@ -1718,17 +1579,36 @@ async function handleImportFile(file) {
       state.settings = sanitizeSettings(parsed.settings);
       persistSettings();
     }
-    state.meta.isSample = false;
     persistPositions();
-    persistMeta();
     renderAll();
     if (dom.settingsDialog.open) populateSettingsModal();
-    showToast(`Imported ${cleaned.length} position(s) successfully.`, 'profit');
+    showToast(`Imported ${cleaned.length} position(s).`, 'profit');
   } catch (err) {
     showToast(`Import failed: ${err?.message || 'Invalid JSON file.'}`, 'loss');
   } finally {
     dom.importFileInput.value = '';
   }
+}
+
+async function resetToRepoPositions() {
+  if (state.isShareMode || !state.repoLoaded) {
+    showToast('Repo data/positions.json is not available yet.', 'loss');
+    return;
+  }
+  const ok = await askConfirm({
+    title: 'Reset to repo positions.json?',
+    message: `Discard local browser edits and reload ${state.repoPositions.length} position(s) from data/positions.json?`,
+    confirmLabel: 'Reset Book',
+  });
+  if (!ok) return;
+  state.positions = state.repoPositions.map((p) => ({ ...p }));
+  try {
+    localStorage.removeItem(STORAGE_KEYS.positions);
+  } catch {
+    // ignore storage removal failures
+  }
+  renderAll();
+  showToast('Reset to repository data/positions.json.', 'profit');
 }
 
 /* ==========================================================================
@@ -1784,7 +1664,6 @@ function showToast(message, tone = 'neutral') {
   toast.addEventListener('focusin', () => clearTimeout(timer));
   toast.addEventListener('focusout', schedule);
 
-  // Keep toast stack compact (max 3 visible)
   while (dom.toastRegion.children.length > 3) {
     dom.toastRegion.firstElementChild.remove();
   }
@@ -1806,11 +1685,15 @@ for (const dialog of document.querySelectorAll('dialog')) {
    Event Wiring
    ========================================================================== */
 
+dom.refreshBtn.addEventListener('click', () => loadRepoData({ notify: true }));
 dom.addPositionBtn.addEventListener('click', openAddPositionModal);
 dom.emptyAddBtn.addEventListener('click', openAddPositionModal);
-dom.syncBtn.addEventListener('click', () => syncLivePrices({ silent: false }));
-dom.exportBtn.addEventListener('click', exportBackup);
-dom.settingsExportBtn.addEventListener('click', exportBackup);
+dom.emptyResetBtn.addEventListener('click', resetToRepoPositions);
+dom.exportBtn.addEventListener('click', exportPositionsJson);
+dom.bannerExportBtn.addEventListener('click', exportPositionsJson);
+dom.settingsExportBtn.addEventListener('click', exportPositionsJson);
+dom.bannerResetRepoBtn.addEventListener('click', resetToRepoPositions);
+dom.settingsResetRepoBtn.addEventListener('click', resetToRepoPositions);
 dom.importBtn.addEventListener('click', () => dom.importFileInput.click());
 dom.settingsImportBtn.addEventListener('click', () => dom.importFileInput.click());
 dom.importFileInput.addEventListener('change', (e) => handleImportFile(e.target.files?.[0]));
@@ -1819,67 +1702,26 @@ dom.dismissSyncBannerBtn.addEventListener('click', () => {
   dom.syncBanner.hidden = true;
 });
 
-dom.dismissSampleBannerBtn.addEventListener('click', () => {
-  state.meta.sampleBannerDismissed = true;
-  persistMeta();
-  dom.sampleBanner.hidden = true;
-});
-
-async function clearAllPositions({ title, message, confirmLabel }) {
-  const ok = await askConfirm({ title, message, confirmLabel });
-  if (!ok) return;
-  state.positions = [];
-  state.meta = { isSample: false, sampleBannerDismissed: true };
-  persistPositions();
-  persistMeta();
-  renderAll();
-  showToast('All positions cleared.', 'neutral');
-}
-
-dom.clearSamplesBtn.addEventListener('click', () =>
-  clearAllPositions({
-    title: 'Clear sample positions?',
-    message: 'Remove the 3 sample trades (POWERGRID, CAMS, RELIANCE) so you can start with an empty MTF book.',
-    confirmLabel: 'Clear Samples',
-  })
-);
-
 dom.settingsClearAllBtn.addEventListener('click', async () => {
+  if (state.isShareMode) return;
   if (state.positions.length === 0) {
     showToast('No positions to clear.', 'neutral');
     return;
   }
-  await clearAllPositions({
+  const ok = await askConfirm({
     title: 'Clear all MTF positions?',
-    message: `This will permanently delete all ${state.positions.length} position(s) from this browser's localStorage. Export a JSON backup first if needed.`,
+    message: `Remove all ${state.positions.length} position(s) from your local browser book? You can always reset back to data/positions.json.`,
     confirmLabel: 'Clear All',
   });
-});
-
-function loadSampleBook() {
-  state.positions = buildSamplePositions(state.todayISO);
-  state.meta = { isSample: true, sampleBannerDismissed: false };
+  if (!ok) return;
+  state.positions = [];
   persistPositions();
-  persistMeta();
   renderAll();
-  showToast('Loaded sample MTF positions.', 'profit');
-}
-
-dom.emptySampleBtn.addEventListener('click', loadSampleBook);
-dom.settingsLoadSamplesBtn.addEventListener('click', async () => {
-  if (state.positions.length > 0) {
-    const ok = await askConfirm({
-      title: 'Load sample book?',
-      message: `Replace your current ${state.positions.length} position(s) with 3 sample NSE MTF positions?`,
-      confirmLabel: 'Load Samples',
-    });
-    if (!ok) return;
-  }
-  loadSampleBook();
+  showToast('Local positions cleared.', 'neutral');
 });
 
-// Table row Edit / Delete delegation
 dom.tbody.addEventListener('click', async (event) => {
+  if (state.isShareMode) return;
   const btn = event.target.closest('button[data-action][data-id]');
   if (!btn) return;
   const { action, id } = btn.dataset;
@@ -1895,15 +1737,12 @@ dom.tbody.addEventListener('click', async (event) => {
     });
     if (!ok) return;
     state.positions = state.positions.filter((p) => p.id !== id);
-    if (state.positions.length === 0) state.meta.isSample = false;
     persistPositions();
-    persistMeta();
     renderAll();
     showToast(`Deleted ${pos.symbol}.`, 'neutral');
   }
 });
 
-// Search & Filter pills
 dom.searchInput.addEventListener('input', (event) => {
   state.searchQuery = event.target.value;
   renderAll();
@@ -1916,7 +1755,6 @@ for (const pill of dom.filterPills) {
   });
 }
 
-// Recompute automatically if the tab stays open past midnight
 setInterval(() => {
   const nowISO = getTodayISO();
   if (nowISO !== state.todayISO) {
@@ -1930,13 +1768,15 @@ setInterval(() => {
    ========================================================================== */
 
 function init() {
-  dom.appsScriptSnippet.textContent = APPS_SCRIPT_SNIPPET;
-  loadInitialState();
-  renderAll();
-
-  if (state.settings.apiUrl && state.settings.useLive && state.settings.autoSync) {
-    syncLivePrices({ silent: false });
+  if (state.isShareMode) {
+    document.body.classList.add('is-share-mode');
+  } else {
+    state.settings = sanitizeSettings(safeReadJSON(STORAGE_KEYS.settings, DEFAULT_SETTINGS));
   }
+
+  updateSharePopover();
+  renderAll();
+  loadRepoData({ isInitial: true, notify: false });
 }
 
 init();
