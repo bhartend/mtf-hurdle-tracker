@@ -320,6 +320,79 @@ function getSlabForDate(ratesData, platformKey, dateISO, fundedAmount) {
 }
 
 /* ==========================================================================
+   Dhan 2026 NSE Equity Delivery / MTF Round-Trip Charge Estimator
+   ========================================================================== */
+
+const DHAN_CHARGE_RATES = {
+  brokerage: 0,
+  sttRate: 0.001,            // 0.1% on buy + 0.1% on sell
+  nseTxnRate: 0.0000307,     // 0.00307% on total turnover (buy + sell)
+  sebiRate: 0.000001,        // 0.0001% (₹10/crore) on total turnover
+  stampRate: 0.00015,        // 0.015% on buy value
+  gstRate: 0.18,             // 18% on (brokerage + NSE txn + SEBI fee)
+  dpSellFee: 14.75,          // ₹12.50 + 18% GST once per holding on exit
+  pledgeFee: 23.60,          // ₹20.00 + 18% GST once per holding
+  unpledgeFee: 23.60,        // ₹20.00 + 18% GST once per holding
+};
+
+function computeDhanCharges({ buyValue, sellValue, includePledgeFee = true, applyFixedFees = true }) {
+  const bv = Math.max(0, Number(buyValue) || 0);
+  const sv = Math.max(0, Number(sellValue) || 0);
+  const turnover = bv + sv;
+
+  const brokerage = DHAN_CHARGE_RATES.brokerage;
+  const sttBuy = bv * DHAN_CHARGE_RATES.sttRate;
+  const sttSell = sv * DHAN_CHARGE_RATES.sttRate;
+  const stt = sttBuy + sttSell;
+  const stamp = bv * DHAN_CHARGE_RATES.stampRate;
+  const nseTxn = turnover * DHAN_CHARGE_RATES.nseTxnRate;
+  const sebi = turnover * DHAN_CHARGE_RATES.sebiRate;
+  const gst = (brokerage + nseTxn + sebi) * DHAN_CHARGE_RATES.gstRate;
+  const exchSebiGst = nseTxn + sebi + gst;
+
+  const dp = applyFixedFees ? DHAN_CHARGE_RATES.dpSellFee : 0;
+  const pledgeUnpledge = (applyFixedFees && includePledgeFee)
+    ? (DHAN_CHARGE_RATES.pledgeFee + DHAN_CHARGE_RATES.unpledgeFee)
+    : 0;
+
+  const total = round2(brokerage + stt + stamp + exchSebiGst + dp + pledgeUnpledge);
+  return {
+    brokerage: round2(brokerage),
+    stt: round2(stt),
+    stamp: round2(stamp),
+    nseTxn: round2(nseTxn),
+    sebi: round2(sebi),
+    gst: round2(gst),
+    exchSebiGst: round2(exchSebiGst),
+    dp: round2(dp),
+    pledgeUnpledge: round2(pledgeUnpledge),
+    applyFixedFees,
+    includePledgeFee: Boolean(includePledgeFee),
+    total,
+  };
+}
+
+function formatChargesBreakdown(bd) {
+  if (!bd) return '';
+  const parts = [
+    `STT ${formatINR(bd.stt)}`,
+    `Stamp ${formatINR(bd.stamp)}`,
+    `Exch/SEBI/GST ${formatINR(bd.exchSebiGst)}`,
+  ];
+  if (bd.applyFixedFees) {
+    parts.push(`DP ${formatINR(bd.dp)}`);
+    if (bd.includePledgeFee) {
+      parts.push(`Pledge/Unpledge ${formatINR(bd.pledgeUnpledge)}`);
+    } else {
+      parts.push('Pledge/Unpledge ₹0.00 (off)');
+    }
+  } else {
+    parts.push('DP & Pledge incl. in lot 1');
+  }
+  return parts.join(' · ');
+}
+
+/* ==========================================================================
    Schema Normalization (Grouped tranches + top-level platform + Legacy compat)
    ========================================================================== */
 
@@ -352,6 +425,10 @@ function sanitizeTranche(raw) {
     charges: round2(charges),
   };
 
+  if (raw.chargesAuto === true) {
+    out.chargesAuto = true;
+    out.chargesIncludePledge = raw.chargesIncludePledge !== false;
+  }
   if (raw.platform === 'dhan' || raw.platform === 'custom') {
     out.platform = raw.platform;
   }
@@ -448,6 +525,10 @@ function serializePortfolioForExport(platform, holdings) {
           ownMargin: round2(t.ownMargin),
           charges: round2(t.charges),
         };
+        if (t.chargesAuto === true) {
+          lot.chargesAuto = true;
+          lot.chargesIncludePledge = t.chargesIncludePledge !== false;
+        }
         if (t.platform === 'dhan' || t.platform === 'custom') {
           lot.platform = t.platform;
           if (t.platform === 'custom' && Number.isFinite(Number(t.customRate))) {
@@ -701,8 +782,25 @@ function computePortfolioMetrics(holdings, todayISO, settings, livePrices, rates
     const hRateBuckets = new Map();
     const trancheMetrics = [];
 
+    let fixedFeesApplied = false;
     for (const lc of lotContexts) {
-      const totalFrictionLot = lc.cumulativeInterest + lc.charges;
+      let lotCharges = lc.charges;
+      let chargesBreakdown = null;
+      const isAutoCharges = lc.raw.chargesAuto === true;
+      if (isAutoCharges) {
+        const includePledgeFee = lc.raw.chargesIncludePledge !== false;
+        const applyFixedFees = !fixedFeesApplied;
+        chargesBreakdown = computeDhanCharges({
+          buyValue: lc.positionValue,
+          sellValue: lc.qty * evalLtp,
+          includePledgeFee,
+          applyFixedFees,
+        });
+        lotCharges = chargesBreakdown.total;
+        fixedFeesApplied = true;
+      }
+
+      const totalFrictionLot = lc.cumulativeInterest + lotCharges;
       const currentValueLot = lc.qty * evalLtp;
       const grossPnlLot = currentValueLot - lc.positionValue;
       const netPnlLot = grossPnlLot - totalFrictionLot;
@@ -717,7 +815,7 @@ function computePortfolioMetrics(holdings, todayISO, settings, livePrices, rates
       hFunded += lc.fundedAmount;
       hDailyInt += lc.dailyInterest;
       hCumInt += lc.cumulativeInterest;
-      hCharges += lc.charges;
+      hCharges += lotCharges;
       hWeightedDays += lc.daysHeld * lc.positionValue;
       if (lc.ownMargin > 0) hFlows.push({ outflow: lc.ownMargin, daysHeld: lc.daysHeld });
 
@@ -740,7 +838,10 @@ function computePortfolioMetrics(holdings, todayISO, settings, livePrices, rates
         currentDailyRate: lc.currentDailyRate,
         dailyInterest: lc.dailyInterest,
         cumulativeInterest: lc.cumulativeInterest,
-        charges: lc.charges,
+        charges: lotCharges,
+        chargesAuto: isAutoCharges,
+        chargesIncludePledge: isAutoCharges ? (lc.raw.chargesIncludePledge !== false) : true,
+        chargesBreakdown,
         totalFriction: totalFrictionLot,
         currentValue: currentValueLot,
         grossPnl: grossPnlLot,
@@ -1049,6 +1150,7 @@ const dom = {
   countAll: document.getElementById('count-all'),
   countClearing: document.getElementById('count-clearing'),
   countBleeding: document.getElementById('count-bleeding'),
+  toolbarAddBtn: document.getElementById('toolbar-add-btn'),
   toggleAllDrawersBtn: document.getElementById('toggle-all-drawers-btn'),
   visibleCountLabel: document.getElementById('visible-count-label'),
   sortStatus: document.getElementById('sort-status'),
@@ -1085,6 +1187,11 @@ const dom = {
   posSlabBadge: document.getElementById('pos-slab-badge'),
   posSlabProjection: document.getElementById('pos-slab-projection'),
   posCharges: document.getElementById('pos-charges'),
+  posChargesHint: document.getElementById('pos-charges-hint'),
+  posChargesAuto: document.getElementById('pos-charges-auto'),
+  posChargesPledge: document.getElementById('pos-charges-pledge'),
+  posChargesPledgeWrap: document.getElementById('pos-charges-pledge-wrap'),
+  posChargesBreakdown: document.getElementById('pos-charges-breakdown'),
   posManualLtp: document.getElementById('pos-manual-ltp'),
   posManualLtpClear: document.getElementById('pos-manual-ltp-clear'),
   posManualLtpHint: document.getElementById('pos-manual-ltp-hint'),
@@ -1506,9 +1613,16 @@ function buildDrawerContent(h) {
     tr.append(tdMargin);
 
     const tdFriction = createEl('td', 'col-num text-loss');
-    tdFriction.title = `Rate accrual: ${t.rateTooltip}`;
+    tdFriction.title = t.chargesBreakdown
+      ? `Rate accrual: ${t.rateTooltip}\nDhan charges: ${formatChargesBreakdown(t.chargesBreakdown)}`
+      : `Rate accrual: ${t.rateTooltip}`;
     tdFriction.append(createEl('span', 'cell-primary', formatINR(t.totalFriction)));
-    tdFriction.append(createEl('span', 'cell-sub', `I: ${formatINR(t.cumulativeInterest)} · C: ${formatINR(t.charges)}`));
+    const fricSub = createEl('span', 'cell-sub');
+    fricSub.append(`I: ${formatINR(t.cumulativeInterest)} · C: ${formatINR(t.charges)}`);
+    if (t.chargesAuto) {
+      fricSub.append(createEl('span', 'auto-charge-tag', 'AUTO'));
+    }
+    tdFriction.append(fricSub);
     if (t.rateSplitText) {
       tdFriction.append(createEl('span', 'cell-sub rate-split-note', t.rateSplitText));
     }
@@ -1599,6 +1713,14 @@ function buildHoldingRowPair(h) {
   const tag = createEl('span', tagClass, tagText);
   tag.title = tagTitle;
   symTop.append(tag);
+  const quickAddBtn = createEl('button', 'quick-add-btn owner-only');
+  quickAddBtn.type = 'button';
+  quickAddBtn.dataset.action = 'add-tranche';
+  quickAddBtn.dataset.symbol = h.symbol;
+  quickAddBtn.setAttribute('aria-label', `Add tranche for ${h.symbol}`);
+  quickAddBtn.title = `Add tranche for ${h.symbol}`;
+  quickAddBtn.innerHTML = '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+  symTop.append(quickAddBtn);
 
   const lotLabel = h.trancheCount === 1 ? '1 tranche' : `${h.trancheCount} tranches`;
   symMeta.append(symTop, createEl('span', 'cell-sub mono', `${qtyFormatter.format(h.totalQty)} qty · ${lotLabel}`));
@@ -2318,8 +2440,54 @@ function updatePositionPreview() {
     dom.posManualLtpHint.textContent = 'Leave blank to use live feed from data/prices.json.';
   }
   const evalLtp = liveRef ?? (Number.isFinite(manualInput) && manualInput > 0 ? manualInput : buy);
-  const charges = Math.max(0, Number(dom.posCharges.value) || 0);
   const date = dom.posEntryDate.value || state.todayISO;
+
+  // Determine whether DP ₹14.75 & MTF Pledge/Unpledge ₹47.20 apply to this lot (once per holding)
+  const existingHolding = sym ? state.holdings.find((h) => h.symbol === sym) : null;
+  const editingLotId = dom.posTrancheId.value || '';
+  const otherAutoLots = existingHolding
+    ? existingHolding.tranches.filter((t) => t.chargesAuto === true && t.id !== editingLotId)
+    : [];
+  let applyFixedFees = true;
+  if (otherAutoLots.length > 0) {
+    const earliestOther = otherAutoLots[0];
+    // If editing an existing lot dated earlier than the earliest other auto lot, it keeps fixed fees
+    applyFixedFees = Boolean(editingLotId) && (
+      date < earliestOther.date ||
+      (date === earliestOther.date && collator.compare(editingLotId, earliestOther.id) < 0)
+    );
+  }
+
+  const autoChargesOn = dom.posChargesAuto.checked;
+  const includePledge = dom.posChargesPledge.checked;
+  dom.posCharges.readOnly = autoChargesOn;
+  dom.posChargesPledge.disabled = !autoChargesOn;
+  dom.posChargesPledgeWrap.classList.toggle('is-disabled', !autoChargesOn);
+
+  let charges = Math.max(0, Number(dom.posCharges.value) || 0);
+  if (autoChargesOn) {
+    dom.posChargesHint.textContent = 'Auto-estimated Dhan charges (entry + exit at live LTP/buy price).';
+    dom.posChargesBreakdown.classList.remove('is-manual');
+    if (qty > 0 && buy > 0) {
+      const bd = computeDhanCharges({
+        buyValue: posVal,
+        sellValue: qty * evalLtp,
+        includePledgeFee: includePledge,
+        applyFixedFees,
+      });
+      charges = bd.total;
+      dom.posCharges.value = bd.total.toFixed(2);
+      dom.posChargesBreakdown.textContent = formatChargesBreakdown(bd);
+    } else {
+      charges = 0;
+      dom.posCharges.value = '0.00';
+      dom.posChargesBreakdown.textContent = 'Enter Quantity & Buy Price to estimate STT, Stamp, Exch/SEBI/GST, DP & Pledge fees.';
+    }
+  } else {
+    dom.posChargesHint.textContent = 'Manual override mode — enter exact contract-note charges.';
+    dom.posChargesBreakdown.classList.add('is-manual');
+    dom.posChargesBreakdown.textContent = 'Auto-calculate OFF · Saved as fixed manual charge (won\'t change with LTP).';
+  }
 
   if (qty <= 0 || buy <= 0 || !Number.isFinite(ownMargin) || ownMargin < 0 || ownMargin > posVal) {
     dom.pvPosVal.textContent = formatINR(posVal);
@@ -2370,6 +2538,8 @@ function openAddModal(presetSymbol = '') {
   dom.posSymbol.readOnly = false;
   dom.posEntryDate.value = state.todayISO;
   dom.posCharges.value = '0.00';
+  dom.posChargesAuto.checked = true;
+  dom.posChargesPledge.checked = true;
 
   const sym = normalizeSymbol(presetSymbol);
   const existing = sym ? state.holdings.find((h) => h.symbol === sym) : null;
@@ -2428,6 +2598,8 @@ function openEditTrancheModal(symbol, lotId) {
     ? Number(holding.interestRate).toFixed(2)
     : state.settings.defaultRate.toFixed(2);
   dom.posCharges.value = lot.charges.toFixed(2);
+  dom.posChargesAuto.checked = lot.chargesAuto === true;
+  dom.posChargesPledge.checked = lot.chargesIncludePledge !== false;
   dom.posManualLtp.value = (Number.isFinite(holding.manualLtp) && holding.manualLtp > 0)
     ? holding.manualLtp.toFixed(2)
     : '';
@@ -2511,6 +2683,8 @@ dom.positionForm.addEventListener('submit', (event) => {
   }
 
   const lotId = dom.posTrancheId.value || makeLotId();
+  const chargesAuto = dom.posChargesAuto.checked;
+  const chargesIncludePledge = dom.posChargesPledge.checked;
   const tranchePayload = {
     id: lotId,
     date,
@@ -2519,6 +2693,10 @@ dom.positionForm.addEventListener('submit', (event) => {
     ownMargin: round2(Math.min(ownMargin, posVal)),
     charges: round2(charges),
   };
+  if (chargesAuto) {
+    tranchePayload.chargesAuto = true;
+    tranchePayload.chargesIncludePledge = chargesIncludePledge;
+  }
 
   const holding = state.holdings.find((h) => h.symbol === symbol);
   const isEditing = Boolean(dom.posTrancheId.value);
@@ -2566,7 +2744,7 @@ dom.positionForm.addEventListener('submit', (event) => {
   showToast(toastMsg, 'profit');
 });
 
-for (const input of [dom.posSymbol, dom.posEntryDate, dom.posQty, dom.posBuyPrice, dom.posMarginInput, dom.posPlatform, dom.posRate, dom.posCharges, dom.posManualLtp]) {
+for (const input of [dom.posSymbol, dom.posEntryDate, dom.posQty, dom.posBuyPrice, dom.posMarginInput, dom.posPlatform, dom.posRate, dom.posCharges, dom.posManualLtp, dom.posChargesAuto, dom.posChargesPledge]) {
   input.addEventListener('input', updatePositionPreview);
   input.addEventListener('change', updatePositionPreview);
 }
@@ -2997,6 +3175,7 @@ for (const dialog of document.querySelectorAll('dialog')) {
 
 dom.refreshBtn.addEventListener('click', () => loadRepoData({ notify: true }));
 dom.addPositionBtn.addEventListener('click', () => openAddModal(''));
+dom.toolbarAddBtn.addEventListener('click', () => openAddModal(''));
 dom.emptyAddBtn.addEventListener('click', () => openAddModal(''));
 dom.emptyResetBtn.addEventListener('click', resetToRepoPositions);
 dom.exportBtn.addEventListener('click', exportPositionsJson);
