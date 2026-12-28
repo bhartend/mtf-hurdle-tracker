@@ -1164,6 +1164,8 @@ const dom = {
 
   // Meters
   meterCapitalLabel: document.getElementById('meter-capital-label'),
+  meterOwnLabel: document.getElementById('meter-own-label'),
+  meterFundedLabel: document.getElementById('meter-funded-label'),
   meterOwnBar: document.getElementById('meter-own-bar'),
   meterFundedBar: document.getElementById('meter-funded-bar'),
   meterHurdleLabel: document.getElementById('meter-hurdle-label'),
@@ -1549,7 +1551,8 @@ function renderSummary(s) {
   dom.kpiXirr.classList.toggle('text-loss', hasData && xirrFmt.tone === 'loss');
   dom.kpiXirrSub.textContent = `Wtd avg ${inrFormatter.format(s.weightedAvgDays)} days held`;
 
-  dom.meterCapitalLabel.textContent = `Own ${formatPct(s.ownSharePct)} / MTF ${formatPct(s.fundedSharePct)}`;
+  dom.meterOwnLabel.textContent = `Own ${formatPct(s.ownSharePct)}`;
+  dom.meterFundedLabel.textContent = `MTF ${formatPct(s.fundedSharePct)}`;
   dom.meterOwnBar.style.inlineSize = `${s.ownSharePct.toFixed(2)}%`;
   dom.meterFundedBar.style.inlineSize = `${s.fundedSharePct.toFixed(2)}%`;
 

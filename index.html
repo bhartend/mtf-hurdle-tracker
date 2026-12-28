@@ -175,7 +175,17 @@
           <div class="meter-group">
             <div class="meter-meta">
               <span>CAPITAL SPLIT</span>
-              <span class="mono" id="meter-capital-label">Own 0.00% / MTF 0.00%</span>
+              <span class="meter-legend mono" id="meter-capital-label">
+                <span class="meter-legend-item">
+                  <span class="meter-dot meter-dot-own" aria-hidden="true"></span>
+                  <span id="meter-own-label">Own 0.00%</span>
+                </span>
+                <span class="meter-legend-sep" aria-hidden="true">/</span>
+                <span class="meter-legend-item">
+                  <span class="meter-dot meter-dot-funded" aria-hidden="true"></span>
+                  <span id="meter-funded-label">MTF 0.00%</span>
+                </span>
+              </span>
             </div>
             <div class="meter-track" role="img" aria-label="Own margin versus funded MTF bar">
               <div class="meter-seg meter-own" id="meter-own-bar" style="inline-size: 0%"></div>

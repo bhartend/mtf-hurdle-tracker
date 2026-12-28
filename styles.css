@@ -25,6 +25,8 @@
   --color-clearing: #10B981;
   --color-bleeding: #F43F5E;
   --color-interest: #F59E0B;
+  --color-capital-own: #2DD4BF;
+  --color-capital-mtf: #E879F9;
 
   /* Derived surface & interactive aliases */
   --bg-canvas: var(--bg-base);
@@ -744,12 +746,41 @@ code, pre, .mono {
   color: var(--text-secondary);
 }
 
+.meter-legend {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.meter-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-primary);
+}
+
+.meter-legend-sep {
+  color: var(--text-dim);
+}
+
+.meter-dot {
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: 999px;
+  flex: none;
+}
+
+.meter-dot-own { background-color: var(--color-capital-own); }
+.meter-dot-funded { background-color: var(--color-capital-mtf); }
+
 .meter-track {
   display: flex;
-  block-size: 6px;
+  block-size: 8px;
+  height: 8px;
   border-radius: 999px;
   overflow: hidden;
-  background-color: var(--bg-input);
+  background-color: #27272A;
 }
 
 .meter-seg {
@@ -757,8 +788,8 @@ code, pre, .mono {
   transition: inline-size 0.25s ease;
 }
 
-.meter-own { background-color: var(--accent-fg); }
-.meter-funded { background-color: #52525B; }
+.meter-own { background-color: var(--color-capital-own); }
+.meter-funded { background-color: var(--color-capital-mtf); }
 .meter-profit { background-color: var(--color-clearing); }
 .meter-loss { background-color: var(--color-bleeding); }
 
