@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#070a0f">
   <meta name="color-scheme" content="dark">
-  <meta name="description" content="Bloomberg-style dark terminal tracker for Indian equity MTF positions, daily margin interest burn, true break-even prices, and automated NSE price updates via GitHub Actions.">
+  <meta name="description" content="Bloomberg-style dark terminal tracker for Indian equity MTF positions with expandable tranche drawers, daily margin interest burn, XIRR, true break-even prices, and automated NSE price updates.">
   <title>MTF Hurdle Tracker — NSE Margin Interest &amp; Break-Even Desk</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='4' fill='%23070a0f'/%3E%3Crect x='4' y='20' width='5' height='8' fill='%23ff9f43'/%3E%3Crect x='11' y='15' width='5' height='13' fill='%23ff9f43'/%3E%3Crect x='18' y='10' width='5' height='18' fill='%232ee6d6'/%3E%3Crect x='25' y='4' width='4' height='24' fill='%232ee6d6'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -56,14 +56,14 @@
           <span>Share Tracker</span>
         </button>
 
-        <button type="button" id="export-btn" class="btn btn-ghost owner-only" title="Download positions.json to commit to the GitHub repo">
+        <button type="button" id="export-btn" class="btn btn-ghost owner-only" title="Download grouped tranches positions.json for the GitHub repo">
           <svg class="btn-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
             <path d="M8 2.5v7.5m0 0-3-3m3 3 3-3M3 13h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
           <span>Export positions.json</span>
         </button>
 
-        <button type="button" id="import-btn" class="btn btn-ghost owner-only" title="Import positions.json backup">
+        <button type="button" id="import-btn" class="btn btn-ghost owner-only" title="Import positions.json backup (supports grouped tranches or legacy flat format)">
           <svg class="btn-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
             <path d="M8 10V2.5m0 0-3 3m3-3 3 3M3 13h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
@@ -114,40 +114,49 @@
     </div>
 
     <main class="main-content">
-      <!-- Summary Dashboard Bar -->
+      <!-- Summary Dashboard Bar (6 KPIs including Portfolio XIRR) -->
       <section class="summary-section" aria-label="Portfolio Summary Metrics">
-        <div class="kpi-grid">
+        <div class="kpi-grid kpi-grid-6">
           <article class="kpi-card">
-            <p class="kpi-label">Total Own Margin Deployed</p>
+            <p class="kpi-label">Total Own Margin</p>
             <p class="kpi-value mono" id="kpi-own-margin">₹0.00</p>
-            <p class="kpi-sub mono" id="kpi-own-margin-sub">0 positions &middot; 0.00% equity</p>
+            <p class="kpi-sub mono" id="kpi-own-margin-sub">0 stocks &middot; 0 tranches</p>
           </article>
 
           <article class="kpi-card">
-            <p class="kpi-label">Total Funded (MTF Borrowed)</p>
+            <p class="kpi-label">Total MTF Borrowed</p>
             <p class="kpi-value mono" id="kpi-funded">₹0.00</p>
             <p class="kpi-sub mono" id="kpi-funded-sub">Avg 0.00% p.a. &middot; 0.00x lev.</p>
           </article>
 
           <article class="kpi-card">
-            <p class="kpi-label">Total Daily Interest Burn</p>
+            <p class="kpi-label">Daily Interest Burn</p>
             <p class="kpi-value mono text-loss" id="kpi-daily-burn">₹0.00<span class="kpi-unit">/day</span></p>
             <p class="kpi-sub mono" id="kpi-daily-burn-sub">₹0.00 / 30 days est.</p>
           </article>
 
           <article class="kpi-card">
-            <p class="kpi-label">Total Cumulative Interest Paid</p>
+            <p class="kpi-label">Cumulative Interest</p>
             <p class="kpi-value mono text-loss" id="kpi-cum-interest">₹0.00</p>
             <p class="kpi-sub mono" id="kpi-cum-interest-sub">Total friction: ₹0.00</p>
           </article>
 
           <article class="kpi-card kpi-card-featured" id="kpi-pnl-card">
             <div class="kpi-label-row">
-              <p class="kpi-label">Portfolio Net Real P&amp;L</p>
+              <p class="kpi-label">Net Real P&amp;L</p>
               <span class="kpi-roi-pill mono" id="kpi-net-roi">0.00%</span>
             </div>
             <p class="kpi-value mono" id="kpi-net-pnl">₹0.00</p>
-            <p class="kpi-sub mono" id="kpi-net-pnl-sub">Gross ₹0.00 &middot; 0 clearing / 0 bleeding</p>
+            <p class="kpi-sub mono" id="kpi-net-pnl-sub">Gross ₹0.00 &middot; 0C / 0B</p>
+          </article>
+
+          <article class="kpi-card kpi-card-xirr" id="kpi-xirr-card">
+            <div class="kpi-label-row">
+              <p class="kpi-label">Portfolio XIRR</p>
+              <span class="kpi-unit-pill mono">ANN.</span>
+            </div>
+            <p class="kpi-value mono" id="kpi-xirr">0.00%</p>
+            <p class="kpi-sub mono" id="kpi-xirr-sub">Wtd avg 0.00 days held</p>
           </article>
         </div>
 
@@ -193,15 +202,15 @@
         <button type="button" id="dismiss-sync-banner-btn" class="btn btn-xs btn-ghost" aria-label="Dismiss feed message">Dismiss</button>
       </div>
 
-      <!-- Positions Section -->
-      <section class="positions-section" aria-label="MTF Positions Ledger">
+      <!-- Holdings Accordion Table Section -->
+      <section class="positions-section" aria-label="MTF Holdings Ledger">
         <div class="table-toolbar">
           <div class="search-wrap">
             <svg class="search-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
               <circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.4"/>
               <path d="m10.5 10.5 3 3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
             </svg>
-            <input type="search" id="search-input" class="search-input" placeholder="Filter symbol (e.g. CAMS)" aria-label="Filter positions by symbol" autocomplete="off">
+            <input type="search" id="search-input" class="search-input" placeholder="Filter symbol (e.g. CAMS)" aria-label="Filter holdings by symbol" autocomplete="off">
           </div>
 
           <div class="filter-pills" role="group" aria-label="Filter by hurdle status">
@@ -216,17 +225,18 @@
             </button>
           </div>
 
-          <div class="toolbar-right mono">
-            <span id="visible-count-label">Showing 0 of 0</span>
+          <div class="toolbar-right">
+            <button type="button" id="toggle-all-drawers-btn" class="btn btn-xs btn-ghost" title="Expand or collapse all tranche drawers">Expand All</button>
+            <span id="visible-count-label" class="mono">Showing 0 of 0</span>
           </div>
         </div>
 
-        <!-- Screen reader announcement for sorting -->
+        <!-- Screen reader announcement for sorting & drawer toggles -->
         <div id="sort-status" class="sr-only" role="status" aria-live="polite"></div>
 
         <div tabindex="0" role="region" aria-labelledby="positions-table-caption" class="table-wrapper">
-          <table id="positions-table" class="terminal-table">
-            <caption id="positions-table-caption" class="sr-only">Active MTF Positions and Interest Hurdle Calculations</caption>
+          <table id="positions-table" class="terminal-table accordion-table">
+            <caption id="positions-table-caption" class="sr-only">Active MTF Holdings with expandable buy tranche drawers</caption>
             <thead>
               <tr>
                 <th scope="col" class="col-sticky col-left" data-type="text" aria-sort="ascending">
@@ -237,13 +247,7 @@
                 </th>
                 <th scope="col" class="col-num" data-type="number">
                   <button type="button" commandfor="positions-table" command="--sort" aria-description="Sortable">
-                    <span>Qty</span>
-                    <span class="sort-indicator" aria-hidden="true"></span>
-                  </button>
-                </th>
-                <th scope="col" class="col-num" data-type="number">
-                  <button type="button" commandfor="positions-table" command="--sort" aria-description="Sortable">
-                    <span>Buy ₹</span>
+                    <span>Avg Buy ₹</span>
                     <span class="sort-indicator" aria-hidden="true"></span>
                   </button>
                 </th>
@@ -255,55 +259,19 @@
                 </th>
                 <th scope="col" class="col-num" data-type="number">
                   <button type="button" commandfor="positions-table" command="--sort" aria-description="Sortable">
-                    <span>Pos. Value</span>
+                    <span>Invested / Margin</span>
                     <span class="sort-indicator" aria-hidden="true"></span>
                   </button>
                 </th>
                 <th scope="col" class="col-num" data-type="number">
                   <button type="button" commandfor="positions-table" command="--sort" aria-description="Sortable">
-                    <span>Own Margin</span>
+                    <span>Funded / Burn</span>
                     <span class="sort-indicator" aria-hidden="true"></span>
                   </button>
                 </th>
                 <th scope="col" class="col-num" data-type="number">
                   <button type="button" commandfor="positions-table" command="--sort" aria-description="Sortable">
-                    <span>Funded</span>
-                    <span class="sort-indicator" aria-hidden="true"></span>
-                  </button>
-                </th>
-                <th scope="col" class="col-num" data-type="number">
-                  <button type="button" commandfor="positions-table" command="--sort" aria-description="Sortable">
-                    <span>Days</span>
-                    <span class="sort-indicator" aria-hidden="true"></span>
-                  </button>
-                </th>
-                <th scope="col" class="col-num" data-type="number">
-                  <button type="button" commandfor="positions-table" command="--sort" aria-description="Sortable">
-                    <span>Daily Int.</span>
-                    <span class="sort-indicator" aria-hidden="true"></span>
-                  </button>
-                </th>
-                <th scope="col" class="col-num" data-type="number">
-                  <button type="button" commandfor="positions-table" command="--sort" aria-description="Sortable">
-                    <span>Cum. Int.</span>
-                    <span class="sort-indicator" aria-hidden="true"></span>
-                  </button>
-                </th>
-                <th scope="col" class="col-num" data-type="number">
-                  <button type="button" commandfor="positions-table" command="--sort" aria-description="Sortable">
-                    <span>Friction</span>
-                    <span class="sort-indicator" aria-hidden="true"></span>
-                  </button>
-                </th>
-                <th scope="col" class="col-num" data-type="number">
-                  <button type="button" commandfor="positions-table" command="--sort" aria-description="Sortable">
-                    <span>Break-Even</span>
-                    <span class="sort-indicator" aria-hidden="true"></span>
-                  </button>
-                </th>
-                <th scope="col" class="col-num" data-type="number">
-                  <button type="button" commandfor="positions-table" command="--sort" aria-description="Sortable">
-                    <span>Gross P&amp;L</span>
+                    <span>Friction / BE</span>
                     <span class="sort-indicator" aria-hidden="true"></span>
                   </button>
                 </th>
@@ -313,32 +281,25 @@
                     <span class="sort-indicator" aria-hidden="true"></span>
                   </button>
                 </th>
-                <th scope="col" class="col-num" data-type="number">
-                  <button type="button" commandfor="positions-table" command="--sort" aria-description="Sortable">
-                    <span>Net ROI %</span>
-                    <span class="sort-indicator" aria-hidden="true"></span>
-                  </button>
-                </th>
-                <th scope="col" class="col-left" data-type="text">
+                <th scope="col" class="col-left col-status" data-type="text">
                   <button type="button" commandfor="positions-table" command="--sort" aria-description="Sortable">
                     <span>Hurdle Status</span>
                     <span class="sort-indicator" aria-hidden="true"></span>
                   </button>
                 </th>
-                <th scope="col" class="col-actions owner-only">Actions</th>
               </tr>
             </thead>
             <tbody id="positions-tbody">
-              <!-- Populated by app.js -->
+              <!-- Aggregated summary rows + Coin-style drawer rows populated by app.js -->
             </tbody>
             <tfoot id="positions-tfoot">
-              <!-- Populated by app.js -->
+              <!-- Totals row populated by app.js -->
             </tfoot>
           </table>
 
           <div id="empty-state" class="empty-state" hidden>
-            <p class="empty-title" id="empty-title">No MTF positions tracked yet</p>
-            <p class="empty-sub" id="empty-sub">Add your first NSE Margin Trading Facility trade to compute daily interest burn, total friction, and true break-even price.</p>
+            <p class="empty-title" id="empty-title">No MTF holdings tracked yet</p>
+            <p class="empty-sub" id="empty-sub">Add your first NSE Margin Trading Facility trade or reload baseline holdings from data/positions.json.</p>
             <div class="empty-actions owner-only">
               <button type="button" id="empty-add-btn" class="btn btn-primary">Add Position</button>
               <button type="button" id="empty-reset-btn" class="btn btn-secondary">Load Repo Positions</button>
@@ -351,8 +312,8 @@
     <footer class="terminal-footer">
       <div class="footer-formulas mono">
         <span>INTEREST = FUNDED &times; (RATE / 365) &times; MAX(1, DAYS)</span>
-        <span>BREAK-EVEN = (POS VALUE + INTEREST + CHARGES) / QTY</span>
-        <span>ROI % = (NET REAL P&amp;L / OWN MARGIN) &times; 100</span>
+        <span>BE = (INVESTED + FRICTION) / QTY</span>
+        <span>XIRR = NEWTON-RAPHSON (OUTFLOW: &minus;OWN MARGIN, INFLOW: NET EQUITY)</span>
       </div>
       <div class="footer-legend">
         <span class="legend-item"><span class="legend-swatch swatch-profit" aria-hidden="true"></span>Clearing Hurdle (Net P&amp;L &gt; ₹0.00)</span>
@@ -362,12 +323,12 @@
     </footer>
   </div>
 
-  <!-- Add / Edit Position Modal -->
+  <!-- Add Position / Add Tranche / Edit Tranche Modal -->
   <dialog id="position-dialog" class="modal modal-lg" closedby="any" aria-labelledby="position-dialog-title">
     <div class="modal-header">
       <div>
-        <h2 id="position-dialog-title" class="modal-title">Add MTF Position</h2>
-        <p class="modal-sub">Track margin capital, daily borrowing cost, and true hurdle break-even.</p>
+        <h2 id="position-dialog-title" class="modal-title">Add Position / Tranche</h2>
+        <p class="modal-sub" id="position-dialog-sub">Create a new stock holding or append a buy tranche to an existing symbol.</p>
       </div>
       <button type="button" class="icon-btn" id="position-dialog-close" command="close" commandfor="position-dialog" aria-label="Close position dialog">
         <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
@@ -375,21 +336,23 @@
     </div>
 
     <form id="position-form" novalidate>
-      <input type="hidden" id="pos-id">
+      <input type="hidden" id="pos-original-symbol">
+      <input type="hidden" id="pos-tranche-id">
 
       <div id="pos-form-error" class="form-error" role="alert" hidden></div>
 
       <div class="form-grid">
         <div class="field">
           <label for="pos-symbol">Stock Symbol (NSE)</label>
-          <input type="text" id="pos-symbol" class="input mono uppercase" placeholder="e.g. POWERGRID" required autocomplete="off" autofocus>
-          <span class="field-hint">Auto-uppercased. Omit <code>NSE:</code> / <code>.NS</code> unless needed.</span>
+          <input type="text" id="pos-symbol" list="existing-symbols-list" class="input mono uppercase" placeholder="e.g. POWERGRID" required autocomplete="off" autofocus>
+          <datalist id="existing-symbols-list"></datalist>
+          <span class="field-hint mono" id="pos-symbol-mode-hint">Enter a new NSE ticker or pick an existing one to add a tranche.</span>
         </div>
 
         <div class="field">
-          <label for="pos-entry-date">Entry Date</label>
+          <label for="pos-entry-date">Tranche Buy Date</label>
           <input type="date" id="pos-entry-date" class="input mono" required>
-          <span class="field-hint">Exact calendar days to today (min 1).</span>
+          <span class="field-hint">Exact calendar days held for this lot (min 1).</span>
         </div>
 
         <div class="field">
@@ -399,12 +362,12 @@
 
         <div class="field">
           <label for="pos-buy-price">Buy Price (₹)</label>
-          <input type="number" id="pos-buy-price" class="input mono" min="0.01" step="0.01" placeholder="315.50" required>
+          <input type="number" id="pos-buy-price" class="input mono" min="0.01" step="0.01" placeholder="260.50" required>
         </div>
 
         <div class="field field-span-2">
           <div class="field-label-row">
-            <label for="pos-margin-input">Own Margin Put Up</label>
+            <label for="pos-margin-input">Own Margin Put Up (This Tranche)</label>
             <div class="segmented" role="group" aria-label="Own margin input mode">
               <button type="button" id="margin-mode-inr" class="seg-btn is-active" data-mode="inr" aria-pressed="true">₹ Amount</button>
               <button type="button" id="margin-mode-pct" class="seg-btn" data-mode="pct" aria-pressed="false">% Margin</button>
@@ -418,36 +381,36 @@
         </div>
 
         <div class="field">
-          <label for="pos-rate">Annual MTF Rate (%)</label>
+          <label for="pos-rate">Holding MTF Rate (% p.a.)</label>
           <div class="input-with-affix affix-right">
             <input type="number" id="pos-rate" class="input mono" min="0" max="100" step="0.01" value="15.49" required>
             <span class="affix mono">%</span>
           </div>
-          <span class="field-hint">Default 15.49% p.a. (editable per trade).</span>
+          <span class="field-hint">Applies across all tranches of this stock.</span>
         </div>
 
         <div class="field">
           <label for="pos-charges">Brokerage + Taxes/Charges (₹)</label>
           <input type="number" id="pos-charges" class="input mono" min="0" step="0.01" value="0.00" required>
-          <span class="field-hint">Entry + est. exit STT, stamp, GST, pledge.</span>
+          <span class="field-hint">Entry + est. exit STT, stamp, GST, pledge for this lot.</span>
         </div>
 
         <div class="field field-span-2">
-          <label for="pos-manual-ltp">Manual LTP Override (₹)</label>
-          <input type="number" id="pos-manual-ltp" class="input mono" min="0.01" step="0.01" placeholder="Fallback when repo price feed is off or symbol missing" required>
-          <span class="field-hint">Used when <code>data/prices.json</code> is disabled or does not contain this symbol yet.</span>
+          <label for="pos-manual-ltp">Manual LTP Override (₹) <span class="label-opt">(Optional fallback)</span></label>
+          <input type="number" id="pos-manual-ltp" class="input mono" min="0.01" step="0.01" placeholder="Uses data/prices.json live LTP if available">
+          <span class="field-hint">Used only when <code>data/prices.json</code> is disabled or does not include this symbol yet.</span>
         </div>
       </div>
 
       <!-- Live Calculation Preview inside modal -->
-      <section class="calc-preview" aria-label="Calculated trade preview">
+      <section class="calc-preview" aria-label="Calculated tranche preview">
         <div class="preview-header">
-          <span class="preview-title">LIVE HURDLE PREVIEW</span>
+          <span class="preview-title">LIVE TRANCHE HURDLE PREVIEW</span>
           <span id="preview-status-badge" class="status-badge badge-neutral">WAITING INPUT</span>
         </div>
         <div class="preview-grid mono">
           <div class="preview-item">
-            <span class="preview-k">Position Value</span>
+            <span class="preview-k">Tranche Amount</span>
             <span class="preview-v" id="pv-pos-val">₹0.00</span>
           </div>
           <div class="preview-item">
@@ -467,11 +430,11 @@
             <span class="preview-v text-loss" id="pv-cum-int">₹0.00</span>
           </div>
           <div class="preview-item">
-            <span class="preview-k">Total Friction</span>
+            <span class="preview-k">Int. + Charges</span>
             <span class="preview-v text-loss" id="pv-friction">₹0.00</span>
           </div>
           <div class="preview-item">
-            <span class="preview-k">True Break-Even</span>
+            <span class="preview-k">Lot Break-Even</span>
             <span class="preview-v" id="pv-breakeven">₹0.00</span>
           </div>
           <div class="preview-item">
@@ -483,7 +446,7 @@
 
       <div class="modal-footer">
         <button type="button" class="btn btn-ghost" command="close" commandfor="position-dialog">Cancel</button>
-        <button type="submit" class="btn btn-primary" id="pos-submit-btn">Save Position</button>
+        <button type="submit" class="btn btn-primary" id="pos-submit-btn">Save Tranche</button>
       </div>
     </form>
   </dialog>
@@ -508,7 +471,7 @@
             <input type="number" id="setting-default-rate" class="input mono" min="0" max="100" step="0.01" value="15.49">
             <span class="affix mono">%</span>
           </div>
-          <span class="field-hint">Pre-filled for new trades (Dhan MTF default: 15.49%).</span>
+          <span class="field-hint">Pre-filled for new stocks (Dhan MTF default: 15.49%).</span>
         </div>
 
         <div class="field toggles-field">
@@ -516,7 +479,7 @@
             <input type="checkbox" id="setting-use-live" checked>
             <span>Use automated repo prices (<code>data/prices.json</code>) when available</span>
           </label>
-          <span class="field-hint">Uncheck to evaluate all rows using each trade's Manual LTP override.</span>
+          <span class="field-hint">Uncheck to evaluate all holdings using each stock's Manual LTP override.</span>
         </div>
       </div>
 
@@ -526,7 +489,7 @@
       <section class="data-tools" aria-label="Publish and backup tools">
         <h3 class="snippet-title">Publish &amp; Data Tools</h3>
         <p class="snippet-desc">
-          Local edits save in your browser immediately. To update the public <code>?share=view</code> page, click <strong>Export positions.json</strong> and replace <code>data/positions.json</code> in your GitHub repository.
+          Local edits save in your browser immediately. To update the public <code>?share=view</code> page, click <strong>Export positions.json</strong> and replace <code>data/positions.json</code> in your GitHub repository (grouped <code>tranches</code> schema).
         </p>
         <div class="data-tools-row">
           <button type="button" id="settings-export-btn" class="btn btn-sm btn-secondary">Export positions.json</button>

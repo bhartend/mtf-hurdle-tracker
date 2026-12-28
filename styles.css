@@ -1,5 +1,5 @@
 /* ==========================================================================
-   MTF Hurdle Tracker — Bloomberg-Style High-Contrast Dark Terminal
+   MTF Hurdle Tracker — Bloomberg Dark Terminal + Coin-Style Tranche Drawer
    Non-red/green accessible palette:
      Profit / Clearing Hurdle : Cyan / Teal (#2ee6d6)
      Loss / Bleeding Interest : Amber / Orange (#ff9f43)
@@ -12,6 +12,7 @@
   --bg-canvas: #070a0f;
   --bg-panel: #0d121a;
   --bg-panel-alt: #0a0f16;
+  --bg-drawer: #080c13;
   --bg-elevated: #121924;
   --bg-hover: #17202e;
   --bg-input: #080c12;
@@ -76,7 +77,6 @@ body {
   color: var(--text-primary);
 }
 
-/* Read-only Share Mode hides all owner mutation controls cleanly */
 body.is-share-mode .owner-only {
   display: none !important;
 }
@@ -107,7 +107,6 @@ code, pre, .mono {
 .text-loss { color: var(--loss-fg) !important; }
 .text-muted { color: var(--text-muted); }
 
-/* Focus styling */
 :is(button, a, input, select, textarea, [tabindex="0"]):focus-visible {
   outline: 2px solid var(--border-focus);
   outline-offset: 2px;
@@ -376,8 +375,8 @@ code, pre, .mono {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-inline-size: 28px;
-  min-block-size: 28px;
+  min-inline-size: 26px;
+  min-block-size: 26px;
   padding: 0;
   background-color: transparent;
   color: var(--text-secondary);
@@ -387,8 +386,8 @@ code, pre, .mono {
   transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
 }
 .icon-btn svg {
-  inline-size: 14px;
-  block-size: 14px;
+  inline-size: 13px;
+  block-size: 13px;
 }
 .icon-btn:hover {
   background-color: var(--bg-hover);
@@ -413,7 +412,7 @@ code, pre, .mono {
 }
 
 /* ==========================================================================
-   Share Tracker Popover (native popover + progressive CSS Anchor Positioning)
+   Share Tracker Popover
    ========================================================================== */
 
 @supports not selector(:popover-open) {
@@ -450,7 +449,6 @@ code, pre, .mono {
   }
 }
 
-/* Anchor beneath the Share Tracker trigger when supported */
 @supports (position-area: block-end) {
   .share-popover {
     inset: auto;
@@ -460,7 +458,6 @@ code, pre, .mono {
   }
 }
 
-/* Fallback when anchor positioning is unavailable: clean centered overlay */
 @supports not (position-area: block-end) {
   .share-popover {
     position: fixed;
@@ -538,7 +535,7 @@ code, pre, .mono {
 }
 
 /* ==========================================================================
-   Main Content & Summary KPI Strip
+   Main Content & 6-Card Summary KPI Strip
    ========================================================================== */
 
 .main-content {
@@ -557,16 +554,13 @@ code, pre, .mono {
 
 .kpi-grid {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 0.6rem;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 0.58rem;
 }
 
-@media (max-width: 1180px) {
+@media (max-width: 1220px) {
   .kpi-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-  .kpi-card-featured {
-    grid-column: span 2;
   }
 }
 
@@ -574,17 +568,11 @@ code, pre, .mono {
   .kpi-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .kpi-card-featured {
-    grid-column: span 2;
-  }
 }
 
-@media (max-width: 480px) {
+@media (max-width: 460px) {
   .kpi-grid {
     grid-template-columns: 1fr;
-  }
-  .kpi-card-featured {
-    grid-column: span 1;
   }
 }
 
@@ -592,8 +580,8 @@ code, pre, .mono {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 0.28rem;
-  padding: 0.72rem 0.85rem;
+  gap: 0.24rem;
+  padding: 0.68rem 0.82rem;
   background-color: var(--bg-panel);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
@@ -601,12 +589,14 @@ code, pre, .mono {
   min-inline-size: 0;
 }
 
-.kpi-card-featured[data-tone="profit"] {
+.kpi-card-featured[data-tone="profit"],
+.kpi-card-xirr[data-tone="profit"] {
   background: linear-gradient(180deg, rgba(20, 184, 166, 0.09) 0%, var(--bg-panel) 100%);
   border-color: var(--profit-border);
 }
 
-.kpi-card-featured[data-tone="loss"] {
+.kpi-card-featured[data-tone="loss"],
+.kpi-card-xirr[data-tone="loss"] {
   background: linear-gradient(180deg, rgba(245, 158, 11, 0.09) 0%, var(--bg-panel) 100%);
   border-color: var(--loss-border);
 }
@@ -615,11 +605,11 @@ code, pre, .mono {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.4rem;
+  gap: 0.35rem;
 }
 
 .kpi-label {
-  font-size: 0.69rem;
+  font-size: 0.67rem;
   font-weight: 600;
   letter-spacing: 0.07em;
   text-transform: uppercase;
@@ -627,7 +617,7 @@ code, pre, .mono {
 }
 
 .kpi-value {
-  font-size: clamp(1.12rem, 1.45vw, 1.38rem);
+  font-size: clamp(1.04rem, 1.3vw, 1.28rem);
   font-weight: 700;
   letter-spacing: -0.02em;
   color: var(--text-primary);
@@ -635,23 +625,24 @@ code, pre, .mono {
 }
 
 .kpi-unit {
-  font-size: 0.72rem;
+  font-size: 0.7rem;
   font-weight: 500;
   color: var(--text-muted);
-  margin-inline-start: 0.22rem;
+  margin-inline-start: 0.2rem;
 }
 
 .kpi-sub {
-  font-size: 0.71rem;
+  font-size: 0.69rem;
   color: var(--text-secondary);
   line-height: 1.3;
   overflow-wrap: anywhere;
 }
 
-.kpi-roi-pill {
-  font-size: 0.7rem;
+.kpi-roi-pill,
+.kpi-unit-pill {
+  font-size: 0.65rem;
   font-weight: 700;
-  padding: 0.1rem 0.4rem;
+  padding: 0.08rem 0.36rem;
   border-radius: var(--radius-xs);
   background-color: var(--bg-elevated);
   color: var(--text-secondary);
@@ -675,7 +666,7 @@ code, pre, .mono {
 .meter-strip {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.6rem;
+  gap: 0.58rem;
 }
 
 @media (max-width: 720px) {
@@ -688,7 +679,7 @@ code, pre, .mono {
   display: flex;
   flex-direction: column;
   gap: 0.3rem;
-  padding: 0.48rem 0.78rem;
+  padding: 0.46rem 0.76rem;
   background-color: var(--bg-panel-alt);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-xs);
@@ -773,7 +764,7 @@ code, pre, .mono {
 }
 
 /* ==========================================================================
-   Positions Toolbar & Table
+   Positions Toolbar & Accordion Table
    ========================================================================== */
 
 .positions-section {
@@ -883,46 +874,30 @@ code, pre, .mono {
 }
 
 .toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
   font-size: 0.72rem;
   color: var(--text-muted);
   white-space: nowrap;
 }
 
-/* Scrollable responsive container */
 .table-wrapper {
-  overflow: auto;
+  overflow-x: auto;
   max-inline-size: 100%;
-  max-block-size: min(640px, 68vh);
   container-type: inline-size;
   background-color: var(--bg-panel);
-}
-
-@media (max-width: 720px) {
-  .table-wrapper {
-    max-block-size: none;
-    overflow-y: visible;
-  }
 }
 
 .terminal-table {
   inline-size: 100%;
   border-collapse: separate;
   border-spacing: 0;
-  font-size: 0.77rem;
-  min-inline-size: 1280px;
+  font-size: 0.79rem;
+  min-inline-size: 980px;
 }
 
-.is-share-mode .terminal-table {
-  min-inline-size: 1200px;
-}
-
-.terminal-table thead {
-  position: sticky;
-  inset-block-start: 0;
-  z-index: 4;
-}
-
-.terminal-table th {
+.terminal-table thead th {
   background-color: #0f1621;
   color: var(--text-muted);
   font-size: 0.67rem;
@@ -931,21 +906,17 @@ code, pre, .mono {
   text-transform: uppercase;
   border-block-end: 1px solid var(--border-strong);
   white-space: nowrap;
-  padding: 0.56rem 0.6rem;
-}
-
-.terminal-table th:has(> button) {
   padding: 0;
 }
 
-.terminal-table th > button {
+.terminal-table thead th > button {
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
   gap: 0.28rem;
   inline-size: 100%;
-  min-block-size: 34px;
-  padding: 0.45rem 0.6rem;
+  min-block-size: 36px;
+  padding: 0.48rem 0.7rem;
   background: transparent;
   border: 0;
   color: inherit;
@@ -955,16 +926,16 @@ code, pre, .mono {
   cursor: pointer;
 }
 
-.terminal-table th.col-left > button {
+.terminal-table thead th.col-left > button {
   justify-content: flex-start;
 }
 
-.terminal-table th > button:hover {
+.terminal-table thead th > button:hover {
   color: var(--text-primary);
   background-color: var(--bg-elevated);
 }
 
-.terminal-table th[aria-sort] {
+.terminal-table thead th[aria-sort] {
   color: var(--accent-fg);
 }
 
@@ -990,9 +961,9 @@ th[aria-sort="descending"] .sort-indicator {
 
 .col-left { text-align: left; }
 .col-num { text-align: right; }
-.col-actions { text-align: center; inline-size: 76px; }
+.col-status { inline-size: 168px; }
 
-/* Sticky left Symbol column */
+/* Sticky left Symbol header */
 .terminal-table thead th.col-sticky {
   position: sticky;
   inset-inline-start: 0;
@@ -1001,62 +972,107 @@ th[aria-sort="descending"] .sort-indicator {
   border-inline-end: 1px solid var(--border-subtle);
 }
 
-.terminal-table tbody th.cell-symbol {
+/* Aggregated Summary Row */
+.summary-row {
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+
+.summary-row th.cell-symbol {
   position: sticky;
   inset-inline-start: 0;
   z-index: 2;
   background-color: var(--bg-panel);
   border-inline-end: 1px solid var(--border-subtle);
-  text-align: left;
-  font-weight: 600;
-  color: var(--text-primary);
-  text-transform: none;
-  letter-spacing: 0;
-  font-size: 0.8rem;
-  padding: 0.54rem 0.68rem;
   border-block-end: 1px solid var(--border-subtle);
+  text-align: left;
+  padding: 0.68rem 0.72rem;
   vertical-align: middle;
+  transition: background-color 0.12s ease;
 }
 
-.terminal-table tbody tr:hover td,
-.terminal-table tbody tr:hover th.cell-symbol {
-  background-color: var(--bg-hover);
-}
-
-.terminal-table tbody td {
-  padding: 0.52rem 0.6rem;
+.summary-row td {
+  padding: 0.68rem 0.72rem;
   border-block-end: 1px solid var(--border-subtle);
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums lining-nums;
   white-space: nowrap;
   vertical-align: middle;
+  background-color: var(--bg-panel);
   color: var(--text-primary);
-  transition: background-color 0.1s ease;
+  transition: background-color 0.12s ease;
 }
 
-.cell-primary {
-  display: block;
-  font-weight: 600;
-  line-height: 1.25;
+.summary-row:hover td,
+.summary-row:hover th.cell-symbol {
+  background-color: var(--bg-hover);
 }
 
-.cell-sub {
-  display: block;
-  font-size: 0.66rem;
-  font-weight: 400;
-  color: var(--text-muted);
-  margin-block-start: 0.1rem;
-  line-height: 1.2;
+.summary-row.is-expanded td,
+.summary-row.is-expanded th.cell-symbol {
+  background-color: #131c28;
+  border-block-end-color: var(--border-strong);
+}
+
+.symbol-trigger-wrap {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.expand-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  inline-size: 24px;
+  block-size: 24px;
+  padding: 0;
+  color: var(--text-secondary);
+  background-color: var(--bg-input);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+  transition: color 0.14s ease, border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.expand-btn:hover {
+  color: var(--accent-fg);
+  border-color: var(--accent-fg);
+}
+
+.expand-chevron {
+  inline-size: 12px;
+  block-size: 12px;
+  transition: transform 0.18s ease;
+}
+
+.summary-row.is-expanded .expand-btn {
+  color: var(--accent-fg);
+  border-color: var(--accent-fg);
+  background-color: var(--accent-bg);
+}
+
+.summary-row.is-expanded .expand-chevron {
+  transform: rotate(90deg);
+}
+
+.symbol-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 0.12rem;
+  min-inline-size: 0;
 }
 
 .symbol-row {
   display: flex;
   align-items: center;
-  gap: 0.4rem;
+  gap: 0.42rem;
 }
 
 .symbol-name {
   font-family: var(--font-mono);
+  font-size: 0.86rem;
   font-weight: 700;
   letter-spacing: 0.03em;
   color: var(--text-primary);
@@ -1080,13 +1096,28 @@ th[aria-sort="descending"] .sort-indicator {
   background-color: var(--profit-bg);
 }
 
+.cell-primary {
+  display: block;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.cell-sub {
+  display: block;
+  font-size: 0.67rem;
+  font-weight: 400;
+  color: var(--text-muted);
+  margin-block-start: 0.12rem;
+  line-height: 1.2;
+}
+
 .status-badge {
   display: inline-flex;
   align-items: center;
   gap: 0.34rem;
-  padding: 0.2rem 0.48rem;
+  padding: 0.22rem 0.5rem;
   font-family: var(--font-mono);
-  font-size: 0.64rem;
+  font-size: 0.65rem;
   font-weight: 700;
   letter-spacing: 0.05em;
   border-radius: var(--radius-xs);
@@ -1120,143 +1151,286 @@ th[aria-sort="descending"] .sort-indicator {
   flex: none;
 }
 
+/* ==========================================================================
+   Coin-by-Zerodha Expandable Tranche Drawer
+   ========================================================================== */
+
+.drawer-row > td.drawer-cell {
+  padding: 0;
+  border-block-end: 0;
+  background-color: var(--bg-drawer);
+}
+
+.drawer-row.is-open > td.drawer-cell {
+  border-block-end: 1px solid var(--border-strong);
+}
+
+.drawer-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 0.22s ease, opacity 0.18s ease;
+}
+
+.drawer-row.is-open .drawer-collapse {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.drawer-inner {
+  overflow: hidden;
+  min-block-size: 0;
+}
+
+.drawer-panel {
+  display: grid;
+  grid-template-columns: 270px minmax(0, 1fr);
+  gap: 0.9rem;
+  padding: 0.9rem 1rem 0.95rem 2.65rem;
+  background-color: var(--bg-drawer);
+  border-inline-start: 3px solid var(--accent-solid);
+  box-shadow: inset 0 6px 14px rgba(0, 0, 0, 0.35);
+}
+
+@media (max-width: 1020px) {
+  .drawer-panel {
+    grid-template-columns: 1fr;
+    padding-inline-start: 1rem;
+  }
+}
+
+/* Left Summary Sidebar inside Drawer */
+.drawer-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding: 0.78rem 0.85rem;
+  background-color: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+}
+
+.drawer-side-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding-block-end: 0.45rem;
+  border-block-end: 1px solid var(--border-subtle);
+}
+
+.drawer-eyebrow {
+  font-size: 0.64rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.rate-chip {
+  font-family: var(--font-mono);
+  font-size: 0.64rem;
+  font-weight: 600;
+  color: var(--accent-fg);
+  background-color: var(--accent-bg);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  border-radius: var(--radius-xs);
+  padding: 0.08rem 0.34rem;
+}
+
+.drawer-stat-list {
+  display: grid;
+  gap: 0.42rem;
+  margin: 0;
+}
+
+@media (max-width: 1020px) {
+  .drawer-stat-list {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.5rem 0.75rem;
+  }
+}
+
+@media (max-width: 600px) {
+  .drawer-stat-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.drawer-stat {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding-block-end: 0.34rem;
+  border-block-end: 1px dashed rgba(46, 61, 82, 0.55);
+}
+
+@media (max-width: 1020px) {
+  .drawer-stat {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.1rem;
+  }
+}
+
+.drawer-stat dt {
+  font-size: 0.69rem;
+  color: var(--text-muted);
+}
+
+.drawer-stat dd {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  text-align: right;
+}
+
+.drawer-xirr-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.52rem 0.65rem;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-input);
+}
+
+.drawer-xirr-box[data-tone="profit"] {
+  border-color: var(--profit-border);
+  background-color: var(--profit-bg);
+}
+
+.drawer-xirr-box[data-tone="loss"] {
+  border-color: var(--loss-border);
+  background-color: var(--loss-bg);
+}
+
+.drawer-xirr-label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.08rem;
+}
+
+.drawer-xirr-label span:first-child {
+  font-size: 0.64rem;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.drawer-xirr-label span:last-child {
+  font-size: 0.62rem;
+  color: var(--text-muted);
+}
+
+.drawer-xirr-val {
+  font-family: var(--font-mono);
+  font-size: 0.96rem;
+  font-weight: 700;
+}
+
+/* Right Transactions / Tranches Sub-table */
+.drawer-tranches {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+  background-color: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.drawer-tranches-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.58rem 0.8rem;
+  background-color: var(--bg-panel-alt);
+  border-block-end: 1px solid var(--border-subtle);
+}
+
+.drawer-table-scroll {
+  overflow-x: auto;
+  max-inline-size: 100%;
+}
+
+.tranche-table {
+  inline-size: 100%;
+  border-collapse: collapse;
+  font-size: 0.74rem;
+  min-inline-size: 740px;
+}
+
+.tranche-table thead th {
+  background-color: #0e141e;
+  color: var(--text-muted);
+  font-size: 0.62rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 0.44rem 0.58rem;
+  border-block-end: 1px solid var(--border-subtle);
+  white-space: nowrap;
+}
+
+.tranche-table tbody td {
+  padding: 0.46rem 0.58rem;
+  border-block-end: 1px solid rgba(29, 39, 54, 0.75);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums lining-nums;
+  white-space: nowrap;
+  vertical-align: middle;
+  color: var(--text-primary);
+}
+
+.tranche-table tbody tr:last-child td {
+  border-block-end: 0;
+}
+
+.tranche-table tbody tr:hover td {
+  background-color: var(--bg-hover);
+}
+
+.tranche-actions-col {
+  text-align: center;
+  inline-size: 72px;
+}
+
 .row-actions {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.32rem;
+  gap: 0.28rem;
 }
 
-/* Sticky totals footer row */
+/* Totals footer row */
 .terminal-table tfoot td,
 .terminal-table tfoot th {
-  position: sticky;
-  inset-block-end: 0;
-  z-index: 3;
   background-color: #0f1621;
   border-block-start: 1px solid var(--border-strong);
-  padding: 0.54rem 0.6rem;
+  padding: 0.58rem 0.72rem;
   font-family: var(--font-mono);
-  font-size: 0.75rem;
+  font-size: 0.76rem;
   font-weight: 700;
   white-space: nowrap;
 }
 
 .terminal-table tfoot th {
+  position: sticky;
   inset-inline-start: 0;
-  z-index: 5;
+  z-index: 4;
   text-align: left;
   letter-spacing: 0.06em;
   font-size: 0.69rem;
   color: var(--text-secondary);
   border-inline-end: 1px solid var(--border-subtle);
-}
-
-/* View transition for sortable rows */
-tbody tr {
-  view-transition-name: match-element;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  ::view-transition-group(*),
-  ::view-transition-old(*),
-  ::view-transition-new(*) {
-    animation: none;
-  }
-}
-
-/* Responsive stacked card layout on narrow containers */
-@container (width < 720px) {
-  .terminal-table,
-  .is-share-mode .terminal-table {
-    min-inline-size: 0;
-  }
-
-  .terminal-table,
-  .terminal-table thead,
-  .terminal-table tbody,
-  .terminal-table tfoot,
-  .terminal-table tr,
-  .terminal-table th,
-  .terminal-table td {
-    display: block;
-  }
-
-  .terminal-table thead {
-    display: none;
-  }
-
-  .terminal-table tbody {
-    padding: 0.6rem;
-    display: grid;
-    gap: 0.65rem;
-  }
-
-  .terminal-table tbody tr {
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-sm);
-    overflow: hidden;
-    background-color: var(--bg-panel-alt);
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .terminal-table tbody th.cell-symbol {
-    grid-column: span 2;
-    position: sticky;
-    inset-block-start: 0;
-    z-index: 2;
-    background-color: var(--bg-elevated);
-    border-inline-end: 0;
-    border-block-end: 1px solid var(--border-strong);
-  }
-
-  .terminal-table tbody td {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 0.1rem;
-    text-align: left;
-    white-space: normal;
-    padding: 0.45rem 0.62rem;
-    border-block-end: 1px solid var(--border-subtle);
-  }
-
-  .terminal-table tbody td::before {
-    content: attr(data-label);
-    font-family: var(--font-sans);
-    font-size: 0.63rem;
-    font-weight: 600;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: var(--text-muted);
-  }
-
-  .terminal-table tbody td.col-actions {
-    inline-size: auto;
-    flex-direction: row;
-    align-items: center;
-    justify-content: flex-end;
-    background-color: var(--bg-panel-alt);
-    border-block-end: 0;
-  }
-
-  .terminal-table tbody td.col-actions::before {
-    display: none;
-  }
-
-  .terminal-table tbody td[data-label="Hurdle Status"] {
-    border-block-end: 0;
-    justify-content: center;
-  }
-
-  .is-share-mode .terminal-table tbody td[data-label="Hurdle Status"] {
-    grid-column: span 2;
-  }
-
-  .terminal-table tfoot {
-    display: none;
-  }
 }
 
 /* Empty State */
@@ -1290,6 +1464,13 @@ tbody tr {
   display: flex;
   gap: 0.5rem;
   margin-block-start: 0.35rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .drawer-collapse,
+  .expand-chevron {
+    transition-duration: 0.01ms;
+  }
 }
 
 /* ==========================================================================
@@ -1339,7 +1520,7 @@ tbody tr {
 .swatch-loss { background-color: var(--loss-fg); }
 
 /* ==========================================================================
-   Native <dialog> Modals (with scroll containment & top-layer animation)
+   Native <dialog> Modals
    ========================================================================== */
 
 dialog.modal {
@@ -1489,6 +1670,13 @@ dialog form {
   color: var(--text-secondary);
 }
 
+.label-opt {
+  text-transform: none;
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--text-muted);
+}
+
 .field-label-row {
   display: flex;
   align-items: center;
@@ -1550,6 +1738,10 @@ dialog form {
 
 .field-hint code {
   color: var(--text-secondary);
+}
+
+.field-hint.is-append {
+  color: var(--accent-fg);
 }
 
 .segmented {
@@ -1644,7 +1836,7 @@ dialog form {
   overflow-wrap: anywhere;
 }
 
-/* Toggles inside Settings */
+/* Settings toggles & tools */
 .toggles-field {
   justify-content: center;
   gap: 0.4rem;
@@ -1694,7 +1886,6 @@ dialog form {
   color: var(--loss-fg);
 }
 
-/* Data tools */
 .data-tools {
   display: flex;
   flex-direction: column;

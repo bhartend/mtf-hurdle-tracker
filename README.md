@@ -1,16 +1,16 @@
 # MTF Hurdle Tracker
 
-A self-updating, single-page Bloomberg-style dark terminal for Indian equity swing traders using **Margin Trading Facility (MTF)** (e.g., Dhan MTF). Hosted on **GitHub Pages** with automated NSE price updates via **GitHub Actions + `yfinance`** — zero Google Sheets or external backend required.
+A self-updating, single-page Bloomberg-style dark terminal for Indian equity swing traders using **Margin Trading Facility (MTF)** (e.g., Dhan MTF), featuring **Coin by Zerodha-style expandable tranche drawers**, **Newton-Raphson XIRR**, automated NSE price updates via **GitHub Actions + `yfinance`**, and a read-only `?share=view` link.
 
 ## Project Structure
 
 ```text
 mtf-hurdle-tracker/
-├── index.html                        # Terminal UI, Share popover & modals
-├── styles.css                        # High-contrast dark theme (cyan/amber accessible)
-├── app.js                            # MTF math engine, Owner & ?share=view modes
+├── index.html                        # Terminal UI, 6-KPI bar, accordion table & modals
+├── styles.css                        # Dark terminal theme + Coin-style expandable drawer
+├── app.js                            # Tranche math, XIRR solver, Owner & ?share=view modes
 ├── data/
-│   ├── positions.json                # Shared MTF holdings (source of truth)
+│   ├── positions.json                # Shared grouped-tranche MTF holdings
 │   └── prices.json                   # Auto-updated NSE LTPs + IST timestamp
 ├── scripts/
 │   └── fetch_prices.py               # yfinance NSE price updater with retry/fallback
@@ -18,91 +18,56 @@ mtf-hurdle-tracker/
 ├── .github/
 │   └── workflows/
 │       └── update_prices.yml         # Scheduled NSE market-hours + EOD updater
-└── README.md                         # Usage, workflow & GitHub Pages guide
+└── README.md                         # Usage, schema & GitHub Pages guide
 ```
 
-## Two Seamless Modes
+## Key Features
 
-1. **Owner Mode** (`https://<user>.github.io/mtf-hurdle-tracker/`)
-   - Loads `data/positions.json` as the baseline and `data/prices.json` for latest NSE LTPs.
-   - Add, edit, or delete trades right in the browser (saved in `localStorage`).
-   - When your local book diverges from the repo file, click **Export positions.json** to download a drop-in replacement for `data/positions.json`.
-2. **Read-Only Share Mode** (`https://<user>.github.io/mtf-hurdle-tracker/?share=view`)
-   - Loads straight from `data/positions.json` and `data/prices.json` (ignores local edits).
-   - Hides all Edit/Delete/Add/Import/Export/Settings controls and displays a **LIVE SHARED VIEW** badge with the latest `lastUpdated` IST timestamp.
-   - Click **Share Tracker** in the top header to copy the read-only link.
+- **Coin-style expandable stock rows**: One aggregated summary row per NSE symbol (total qty, tranche count, weighted avg buy price, live LTP, invested/own margin, funded/daily burn, friction/true break-even, net real P&L, hurdle status badge). Click any row to expand a sleek drawer with:
+  - **Left summary sidebar**: Total Qty, Avg Buy Price, Weighted Avg Days Held, Own Margin, MTF Funded, Cumulative Interest, Brokerage + Taxes, Break-Even, and **Holding XIRR (Annualized Net Return %)** via Newton-Raphson.
+  - **Right Transactions / Tranches table**: Every individual buy lot with Date, Days, Qty, Buy Price, Amount, Own Margin, Int. + Charges, Net P&L (₹ & %), and per-lot Edit/Delete controls (Owner Mode).
+- **6-card top KPI strip**: Total Own Margin, Total MTF Borrowed, Daily Interest Burn, Cumulative Interest, Net Real P&L (₹ & % on margin), and **Portfolio XIRR (Ann.)**.
+- **Owner Mode vs Read-Only Share Mode (`?share=view`)**:
+  - Owner Mode (`/`): edits persist locally in `localStorage`; click **Export positions.json** to download the grouped schema ready for `data/positions.json`.
+  - Share Mode (`?share=view`): loads strictly from `data/positions.json` and `data/prices.json`, hides all Edit/Delete/Add/Import/Export/Settings controls, and shows the **LIVE SHARED VIEW** badge + latest IST timestamp.
+- **Backward compatibility**: Older flat position entries (without a `tranches` array) are automatically normalized into single-tranche holdings in memory on load or import.
 
-## Core MTF Calculations
-
-All values use **two-decimal precision** with Indian numbering (`en-IN`) and recompute daily against today's calendar date:
-
-- `Position Value = Quantity × Buy Price`
-- `Funded Amount = Position Value − Own Margin`
-- `Days Held = max(1, calendar days from Entry Date to Today)`
-- `Daily Interest = Funded Amount × (Annual Rate / 100 / 365)`
-- `Cumulative Interest = Daily Interest × Days Held`
-- `Total Friction = Cumulative Interest + Brokerage & Taxes`
-- `Gross P&L = (Quantity × LTP) − Position Value`
-- `Net Real P&L = Gross P&L − Total Friction`
-- `True Break-Even = (Position Value + Total Friction) / Quantity`
-- `Net ROI (%) = (Net Real P&L / Own Margin) × 100`
-- Status badge: **`CLEARING HURDLE`** (cyan/teal, Net P&L > ₹0.00) or **`BLEEDING INTEREST`** (amber/orange, Net P&L ≤ ₹0.00).
-
-## Updating Shared Positions (`data/positions.json`)
-
-Either:
-- Edit trades in the browser (Owner Mode), click **Export positions.json**, and commit the downloaded file to `data/positions.json` on `main`.
-- Or edit `data/positions.json` directly on GitHub.
-
-Each entry follows:
+## Data Schema (`data/positions.json`)
 
 ```json
-{
-  "id": "pos-powergrid",
-  "symbol": "POWERGRID",
-  "entryDate": "2026-12-09",
-  "quantity": 300,
-  "buyPrice": 312.50,
-  "ownMargin": 23437.50,
-  "marginMode": "pct",
-  "marginPercent": 25.00,
-  "annualRate": 15.49,
-  "charges": 265.00,
-  "manualLtp": 328.40
-}
+[
+  {
+    "symbol": "POWERGRID",
+    "interestRate": 15.49,
+    "manualLtp": 267.80,
+    "tranches": [
+      {
+        "id": "lot-pg-1",
+        "date": "2026-11-18",
+        "qty": 200,
+        "buyPrice": 252.00,
+        "ownMargin": 12600.00,
+        "charges": 165.00
+      }
+    ]
+  }
+]
 ```
 
 ## Automated NSE Price Updates (GitHub Actions)
 
 `.github/workflows/update_prices.yml` runs `scripts/fetch_prices.py`:
-- **Scheduled (Mon–Fri):** Every 30 minutes during NSE market hours from **09:15 IST (`03:45 UTC`)** to **15:45 IST (`10:15 UTC`)**, plus a final EOD run at **16:00 IST (`10:30 UTC`)**.
-- **Manual Trigger:** Go to **Actions → Update NSE Prices → Run workflow**.
-- Uses `yfinance` (appending `.NS` to NSE tickers unless ending in `.NS` or `.BO`) with retries and fallback. If any ticker fails, its previous price in `data/prices.json` is preserved.
-- Auto-commits and pushes `data/prices.json` **only when price values change**.
+- **Scheduled (Mon–Fri):** Every 30 minutes from **09:15 IST (`03:45 UTC`)** to **15:45 IST (`10:15 UTC`)**, plus a final EOD run at **16:00 IST (`10:30 UTC`)**.
+- **Manual Trigger:** **Actions → Update NSE Prices → Run workflow**.
+- Preserves previous prices if a ticker fails and only commits `data/prices.json` when values change.
+
+## Live URLs
+
+- **Owner Mode:** `https://bhartend.github.io/mtf-hurdle-tracker/`
+- **Read-Only Share Link:** `https://bhartend.github.io/mtf-hurdle-tracker/?share=view`
 
 ## Run Locally
-
-Because `app.js` fetches `./data/positions.json` and `./data/prices.json`, serve the folder over HTTP:
 
 ```bash
 python3 -m http.server 8080
 ```
-
-- Owner Mode: `http://localhost:8080/`
-- Read-Only Share Mode: `http://localhost:8080/?share=view`
-
-To test the Python price updater locally:
-
-```bash
-pip install -r requirements.txt
-python scripts/fetch_prices.py
-```
-
-## Enable GitHub Pages
-
-1. Go to your repository on GitHub: **Settings → Pages**.
-2. Under **Build and deployment → Source**, select **Deploy from a branch**.
-3. Choose branch **`main`** and folder **`/ (root)`**, then click **Save**.
-4. Your tracker will be live at:
-   - Owner Mode: `https://<your-username>.github.io/mtf-hurdle-tracker/`
-   - Read-Only Share Link: `https://<your-username>.github.io/mtf-hurdle-tracker/?share=view`
