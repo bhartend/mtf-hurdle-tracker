@@ -1097,6 +1097,54 @@ th[aria-sort="descending"] .sort-indicator {
   background-color: var(--profit-bg);
 }
 
+.src-tag.is-pending {
+  color: var(--loss-fg);
+  border-color: var(--loss-border);
+  background-color: var(--loss-bg);
+}
+
+.cell-sub.is-pending {
+  color: var(--loss-fg);
+  font-weight: 500;
+}
+
+.input-action-row {
+  display: flex;
+  align-items: stretch;
+  gap: 0.4rem;
+}
+
+.input-action-row .input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.input-clear-btn {
+  flex: 0 0 auto;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 0 0.65rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-panel);
+  color: var(--text-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 120ms ease, border-color 120ms ease, background-color 120ms ease;
+}
+
+.input-clear-btn[hidden] {
+  display: none;
+}
+
+.input-clear-btn:hover,
+.input-clear-btn:focus-visible {
+  color: var(--loss-fg);
+  border-color: var(--loss-border);
+  background-color: var(--loss-bg);
+}
+
 .cell-primary {
   display: block;
   font-weight: 600;

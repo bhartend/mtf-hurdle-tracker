@@ -386,7 +386,9 @@ function normalizePortfolioPayload(rawInput, fallbackPlatform = DEFAULT_PLATFORM
       ? round2(Number(rawRate))
       : DEFAULT_CUSTOM_RATE;
 
-    const rawManual = Number(item.manualLtp);
+    const rawManual = (item.manualLtp === null || item.manualLtp === undefined || String(item.manualLtp).trim() === '')
+      ? NaN
+      : Number(item.manualLtp);
     const manualLtp = Number.isFinite(rawManual) && rawManual > 0 ? round2(rawManual) : null;
 
     const incomingTranches = Array.isArray(item.tranches)
@@ -434,9 +436,9 @@ function serializePortfolioForExport(platform, holdings) {
       if (plat === 'custom') {
         out.interestRate = round2(Number.isFinite(Number(h.interestRate)) ? Number(h.interestRate) : DEFAULT_CUSTOM_RATE);
       }
-      if (Number.isFinite(h.manualLtp) && h.manualLtp > 0) {
-        out.manualLtp = round2(h.manualLtp);
-      }
+      out.manualLtp = (Number.isFinite(h.manualLtp) && h.manualLtp > 0)
+        ? round2(h.manualLtp)
+        : null;
       out.tranches = h.tranches.map((t) => {
         const lot = {
           id: t.id,
@@ -534,13 +536,13 @@ function computeXIRR(trancheFlows, terminalEquity) {
 function resolveHoldingLtp(holding, settings, livePrices) {
   const sym = normalizeSymbol(holding.symbol);
   if (settings.useLive && livePrices && Number.isFinite(livePrices[sym]) && livePrices[sym] > 0) {
-    return { ltp: livePrices[sym], source: 'live' };
+    return { ltp: livePrices[sym], evalLtp: livePrices[sym], source: 'live' };
   }
   if (Number.isFinite(holding.manualLtp) && holding.manualLtp > 0) {
-    return { ltp: holding.manualLtp, source: 'manual' };
+    return { ltp: holding.manualLtp, evalLtp: holding.manualLtp, source: 'manual' };
   }
   const lastLot = holding.tranches[holding.tranches.length - 1];
-  return { ltp: lastLot ? lastLot.buyPrice : 0, source: 'manual' };
+  return { ltp: null, evalLtp: lastLot ? lastLot.buyPrice : 0, source: 'pending' };
 }
 
 function formatRateBreakdown(rateBuckets) {
@@ -564,7 +566,7 @@ function computePortfolioMetrics(holdings, todayISO, settings, livePrices, rates
   for (const h of holdings) {
     const holdingPlatform = normalizePlatform(h.platform, globalPlatform);
     const holdingCustomRate = Number.isFinite(Number(h.interestRate)) ? Number(h.interestRate) : fallbackCustomRate;
-    const { ltp, source } = resolveHoldingLtp(h, settings, livePrices);
+    const { ltp, evalLtp, source } = resolveHoldingLtp(h, settings, livePrices);
 
     const lotContexts = [];
     for (const t of h.tranches) {
@@ -613,7 +615,7 @@ function computePortfolioMetrics(holdings, todayISO, settings, livePrices, rates
       allTrancheCtx.push(lotCtx);
     }
 
-    h._ctx = { holdingPlatform, holdingCustomRate, ltp, source, lotContexts };
+    h._ctx = { holdingPlatform, holdingCustomRate, ltp, evalLtp, source, lotContexts };
   }
 
   // Step 2: Determine today's active Dhan flat slab (across ALL active Dhan funded balance)
@@ -684,7 +686,7 @@ function computePortfolioMetrics(holdings, todayISO, settings, livePrices, rates
   const allFlows = [];
 
   for (const h of holdings) {
-    const { holdingPlatform, holdingCustomRate, ltp, source, lotContexts } = h._ctx;
+    const { holdingPlatform, holdingCustomRate, ltp, evalLtp, source, lotContexts } = h._ctx;
     delete h._ctx;
 
     let hQty = 0;
@@ -701,7 +703,7 @@ function computePortfolioMetrics(holdings, todayISO, settings, livePrices, rates
 
     for (const lc of lotContexts) {
       const totalFrictionLot = lc.cumulativeInterest + lc.charges;
-      const currentValueLot = lc.qty * ltp;
+      const currentValueLot = lc.qty * evalLtp;
       const grossPnlLot = currentValueLot - lc.positionValue;
       const netPnlLot = grossPnlLot - totalFrictionLot;
       const isPledgeLot = lc.ownMargin <= 0;
@@ -755,7 +757,7 @@ function computePortfolioMetrics(holdings, todayISO, settings, livePrices, rates
 
     const hFriction = hCumInt + hCharges;
     const hAvgBuy = hQty > 0 ? hInvested / hQty : 0;
-    const hCurVal = hQty * ltp;
+    const hCurVal = hQty * evalLtp;
     const hGross = hCurVal - hInvested;
     const hNet = hGross - hFriction;
     const hIsPledge = hOwnMargin <= 0;
@@ -764,7 +766,7 @@ function computePortfolioMetrics(holdings, todayISO, settings, livePrices, rates
     const hMarginPct = hInvested > 0 ? (hOwnMargin / hInvested) * 100 : 0;
     const hLev = hOwnMargin > 0 ? hInvested / hOwnMargin : null;
     const hBe = hQty > 0 ? (hInvested + hFriction) / hQty : 0;
-    const hDistBe = hBe > 0 ? ((ltp - hBe) / hBe) * 100 : 0;
+    const hDistBe = hBe > 0 ? ((evalLtp - hBe) / hBe) * 100 : 0;
     const hWtdDays = hInvested > 0 ? hWeightedDays / hInvested : 0;
     const hClearing = cleanZero(hNet) > 0;
     const hXirr = hIsPledge ? { pct: NaN, wipedOut: false, isPledgeZeroCash: true } : computeXIRR(hFlows, hOwnMargin + hNet);
@@ -780,6 +782,7 @@ function computePortfolioMetrics(holdings, todayISO, settings, livePrices, rates
       customRate: holdingCustomRate,
       manualLtp: h.manualLtp,
       ltp,
+      evalLtp,
       ltpSource: source,
       trancheCount: trancheMetrics.length,
       tranches: trancheMetrics,
@@ -1083,6 +1086,8 @@ const dom = {
   posSlabProjection: document.getElementById('pos-slab-projection'),
   posCharges: document.getElementById('pos-charges'),
   posManualLtp: document.getElementById('pos-manual-ltp'),
+  posManualLtpClear: document.getElementById('pos-manual-ltp-clear'),
+  posManualLtpHint: document.getElementById('pos-manual-ltp-hint'),
   posFormError: document.getElementById('pos-form-error'),
   posSubmitBtn: document.getElementById('pos-submit-btn'),
 
@@ -1580,8 +1585,19 @@ function buildHoldingRowPair(h) {
   const symMeta = createEl('div', 'symbol-meta');
   const symTop = createEl('div', 'symbol-row');
   symTop.append(createEl('span', 'symbol-name', h.symbol));
-  const tag = createEl('span', h.ltpSource === 'live' ? 'src-tag is-live' : 'src-tag', h.ltpSource === 'live' ? 'LIVE' : 'MAN');
-  tag.title = h.ltpSource === 'live' ? 'Price from data/prices.json (yfinance)' : 'Manual LTP fallback';
+  const tagClass = h.ltpSource === 'live'
+    ? 'src-tag is-live'
+    : h.ltpSource === 'pending'
+      ? 'src-tag is-pending'
+      : 'src-tag';
+  const tagText = h.ltpSource === 'live' ? 'LIVE' : h.ltpSource === 'pending' ? 'PEND' : 'MAN';
+  const tagTitle = h.ltpSource === 'live'
+    ? 'Price from data/prices.json (yfinance)'
+    : h.ltpSource === 'pending'
+      ? 'No live price yet — Export positions.json → update repo → Run update_prices.yml'
+      : 'Manual LTP override';
+  const tag = createEl('span', tagClass, tagText);
+  tag.title = tagTitle;
   symTop.append(tag);
 
   const lotLabel = h.trancheCount === 1 ? '1 tranche' : `${h.trancheCount} tranches`;
@@ -1600,7 +1616,16 @@ function buildHoldingRowPair(h) {
   };
 
   addCell(h.avgBuyPrice, formatPrice(h.avgBuyPrice), `Wtd avg · ${inrFormatter.format(h.weightedAvgDays)}d`);
-  addCell(h.ltp, formatPrice(h.ltp), h.ltpSource === 'live' ? 'Repo feed' : 'Manual');
+  if (h.ltpSource === 'pending') {
+    const tdLtp = createEl('td', 'col-num');
+    tdLtp.dataset.value = '-1';
+    tdLtp.title = 'No live price yet — Export positions.json → update repo → Run update_prices.yml';
+    tdLtp.append(createEl('span', 'cell-primary text-muted', '—'));
+    tdLtp.append(createEl('span', 'cell-sub is-pending', 'Pending Sync'));
+    tr.append(tdLtp);
+  } else {
+    addCell(h.ltp, formatPrice(h.ltp), h.ltpSource === 'live' ? 'Repo feed' : 'Manual');
+  }
   const tdInv = createEl('td', 'col-num');
   tdInv.dataset.value = String(h.totalInvested);
   tdInv.append(createEl('span', 'cell-primary', formatINR(h.totalInvested)));
@@ -1620,7 +1645,10 @@ function buildHoldingRowPair(h) {
   const roiSub = h.isPledge
     ? `${formatSignedPct(h.roiOnValuePct)} on val (0% cash)`
     : `${formatSignedPct(h.netRoiPct)} on margin`;
-  addCell(h.netRealPnl, formatSignedINR(h.netRealPnl), roiSub, netTone);
+  const pnlTitle = h.ltpSource === 'pending'
+    ? 'No live price yet — estimated using buy price until update_prices.yml runs'
+    : '';
+  addCell(h.netRealPnl, formatSignedINR(h.netRealPnl), roiSub, netTone, pnlTitle);
 
   const tdStatus = createEl('td', 'col-left col-status');
   tdStatus.dataset.value = h.statusSortKey;
@@ -2204,7 +2232,9 @@ function syncFieldsWhenExistingSymbolPicked() {
     if (dom.posPlatform.value === 'custom' && Number.isFinite(Number(existing.interestRate))) {
       dom.posRate.value = Number(existing.interestRate).toFixed(2);
     }
-    if (existing.manualLtp) dom.posManualLtp.value = existing.manualLtp.toFixed(2);
+    dom.posManualLtp.value = (Number.isFinite(existing.manualLtp) && existing.manualLtp > 0)
+      ? existing.manualLtp.toFixed(2)
+      : '';
   }
   updateSymbolModeHint();
   updatePositionPreview();
@@ -2273,8 +2303,21 @@ function updatePositionPreview() {
   const liveRef = state.settings.useLive && Number.isFinite(state.livePrices[sym]) && state.livePrices[sym] > 0
     ? state.livePrices[sym]
     : null;
-  const manualInput = Number(dom.posManualLtp.value);
-  const evalLtp = liveRef ?? (manualInput > 0 ? manualInput : buy);
+  const rawManualVal = dom.posManualLtp.value.trim();
+  const manualInput = rawManualVal === '' ? NaN : Number(rawManualVal);
+  dom.posManualLtpClear.hidden = rawManualVal === '';
+  if (rawManualVal !== '' && Number.isFinite(manualInput) && manualInput > 0) {
+    dom.posManualLtpHint.textContent = liveRef !== null
+      ? `Manual override saved (live feed ₹${formatPrice(liveRef)} takes priority while Live Feed is on). Click Clear to remove.`
+      : 'Manual override active. Click Clear to remove override.';
+  } else if (liveRef !== null) {
+    dom.posManualLtpHint.textContent = `Using live feed: ₹${formatPrice(liveRef)} (data/prices.json).`;
+  } else if (sym) {
+    dom.posManualLtpHint.textContent = `No live price yet for ${sym} — shows Pending Sync until update_prices.yml runs.`;
+  } else {
+    dom.posManualLtpHint.textContent = 'Leave blank to use live feed from data/prices.json.';
+  }
+  const evalLtp = liveRef ?? (Number.isFinite(manualInput) && manualInput > 0 ? manualInput : buy);
   const charges = Math.max(0, Number(dom.posCharges.value) || 0);
   const date = dom.posEntryDate.value || state.todayISO;
 
@@ -2339,7 +2382,9 @@ function openAddModal(presetSymbol = '') {
     dom.posRate.value = Number.isFinite(Number(existing.interestRate))
       ? Number(existing.interestRate).toFixed(2)
       : state.settings.defaultRate.toFixed(2);
-    dom.posManualLtp.value = existing.manualLtp ? existing.manualLtp.toFixed(2) : '';
+    dom.posManualLtp.value = (Number.isFinite(existing.manualLtp) && existing.manualLtp > 0)
+      ? existing.manualLtp.toFixed(2)
+      : '';
   } else {
     dom.positionDialogTitle.textContent = 'Add Position / Tranche';
     dom.positionDialogSub.textContent = 'Create a new stock holding or append a buy tranche to an existing symbol.';
@@ -2383,7 +2428,9 @@ function openEditTrancheModal(symbol, lotId) {
     ? Number(holding.interestRate).toFixed(2)
     : state.settings.defaultRate.toFixed(2);
   dom.posCharges.value = lot.charges.toFixed(2);
-  dom.posManualLtp.value = holding.manualLtp ? holding.manualLtp.toFixed(2) : '';
+  dom.posManualLtp.value = (Number.isFinite(holding.manualLtp) && holding.manualLtp > 0)
+    ? holding.manualLtp.toFixed(2)
+    : '';
 
   setMarginMode('inr', false);
   dom.posMarginInput.value = lot.ownMargin.toFixed(2);
@@ -2478,14 +2525,24 @@ dom.positionForm.addEventListener('submit', (event) => {
   let toastMsg;
 
   if (holding) {
+    const prevManualLtp = holding.manualLtp;
     holding.platform = platform;
     holding.interestRate = platform === 'custom' ? round2(customRate) : null;
-    if (manualLtp !== null) holding.manualLtp = round2(manualLtp);
+    holding.manualLtp = manualLtp !== null ? round2(manualLtp) : null;
 
     if (isEditing) {
       const idx = holding.tranches.findIndex((t) => t.id === lotId);
       if (idx !== -1) holding.tranches[idx] = tranchePayload;
-      toastMsg = `Updated tranche for ${symbol}.`;
+      if (prevManualLtp !== null && holding.manualLtp === null) {
+        const liveVal = state.settings.useLive && Number.isFinite(state.livePrices[symbol]) && state.livePrices[symbol] > 0
+          ? state.livePrices[symbol]
+          : null;
+        toastMsg = liveVal !== null
+          ? `Updated ${symbol} — cleared manual LTP, now using live ₹${formatPrice(liveVal)}.`
+          : `Updated ${symbol} — cleared manual LTP (Pending Sync until update_prices.yml runs).`;
+      } else {
+        toastMsg = `Updated tranche for ${symbol}.`;
+      }
     } else {
       holding.tranches.push(tranchePayload);
       toastMsg = `Added tranche to ${symbol} (${holding.tranches.length} lots total).`;
@@ -2496,7 +2553,7 @@ dom.positionForm.addEventListener('submit', (event) => {
       symbol,
       platform,
       interestRate: platform === 'custom' ? round2(customRate) : null,
-      manualLtp: manualLtp !== null ? round2(manualLtp) : round2(buyPrice),
+      manualLtp: manualLtp !== null ? round2(manualLtp) : null,
       tranches: [tranchePayload],
     });
     toastMsg = `Added new holding ${symbol}.`;
@@ -2513,6 +2570,11 @@ for (const input of [dom.posSymbol, dom.posEntryDate, dom.posQty, dom.posBuyPric
   input.addEventListener('input', updatePositionPreview);
   input.addEventListener('change', updatePositionPreview);
 }
+dom.posManualLtpClear.addEventListener('click', () => {
+  dom.posManualLtp.value = '';
+  updatePositionPreview();
+  dom.posManualLtp.focus();
+});
 dom.posSymbol.addEventListener('input', () => {
   updateSymbolModeHint();
   renderSymbolDropdown();
