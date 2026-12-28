@@ -2,102 +2,87 @@
   "platform": "dhan",
   "positions": [
     {
-      "symbol": "POWERGRID",
+      "symbol": "DEEPAKNTR",
       "platform": "dhan",
-      "manualLtp": 267.80,
+      "manualLtp": null,
       "tranches": [
         {
-          "id": "lot-pg-1",
-          "date": "2026-11-18",
-          "qty": 200,
-          "buyPrice": 252.00,
-          "ownMargin": 12600.00,
-          "charges": 165.00
-        },
-        {
-          "id": "lot-pg-2",
-          "date": "2026-12-03",
-          "qty": 150,
-          "buyPrice": 260.50,
-          "ownMargin": 9768.75,
-          "charges": 135.00
-        },
-        {
-          "id": "lot-pg-3",
-          "date": "2026-12-17",
-          "qty": 100,
-          "buyPrice": 269.00,
-          "ownMargin": 6725.00,
-          "charges": 95.00
+          "id": "lot-5e8da42f",
+          "date": "2026-12-15",
+          "qty": 10,
+          "buyPrice": 1620.95,
+          "ownMargin": 0,
+          "charges": 98.01,
+          "chargesAuto": true,
+          "chargesIncludePledge": true
         }
       ]
     },
     {
-      "symbol": "CAMS",
+      "symbol": "EXIDEIND",
       "platform": "dhan",
-      "manualLtp": 720.50,
+      "manualLtp": null,
       "tranches": [
         {
-          "id": "lot-cams-1",
-          "date": "2026-11-26",
-          "qty": 80,
-          "buyPrice": 685.00,
-          "ownMargin": 16440.00,
-          "charges": 180.00
-        },
-        {
-          "id": "lot-cams-2",
-          "date": "2026-12-14",
-          "qty": 50,
-          "buyPrice": 710.00,
-          "ownMargin": 10650.00,
-          "charges": 130.00
+          "id": "lot-8b868455",
+          "date": "2026-12-23",
+          "qty": 25,
+          "buyPrice": 403.67,
+          "ownMargin": 0,
+          "charges": 84.4,
+          "chargesAuto": true,
+          "chargesIncludePledge": true
         }
       ]
     },
     {
-      "symbol": "RELIANCE",
+      "symbol": "ITC",
       "platform": "dhan",
-      "manualLtp": 1228.80,
+      "manualLtp": null,
       "tranches": [
         {
-          "id": "lot-rel-1",
-          "date": "2026-11-20",
+          "id": "lot-97ded9a6",
+          "date": "2026-12-09",
           "qty": 40,
-          "buyPrice": 1235.00,
-          "ownMargin": 12350.00,
-          "charges": 160.00
-        },
-        {
-          "id": "lot-rel-2",
-          "date": "2026-12-10",
-          "qty": 30,
-          "buyPrice": 1215.00,
-          "ownMargin": 9112.50,
-          "charges": 125.00
+          "buyPrice": 303.33,
+          "ownMargin": 0,
+          "charges": 88.94,
+          "chargesAuto": true,
+          "chargesIncludePledge": true
         }
       ]
     },
     {
-      "symbol": "HDFCBANK",
+      "symbol": "JSWSTEEL",
       "platform": "dhan",
-      "manualLtp": 859.80,
+      "manualLtp": null,
       "tranches": [
         {
-          "id": "lot-hdfc-1",
-          "date": "2026-12-02",
-          "qty": 70,
-          "buyPrice": 832.00,
-          "ownMargin": 14560.00,
-          "charges": 155.00
-        },
+          "id": "lot-3901c722",
+          "date": "2026-12-22",
+          "qty": 10,
+          "buyPrice": 1310.09,
+          "ownMargin": 0,
+          "charges": 91.1,
+          "chargesAuto": true,
+          "chargesIncludePledge": true
+        }
+      ]
+    },
+    {
+      "symbol": "LUPIN",
+      "platform": "dhan",
+      "manualLtp": null,
+      "tranches": [
         {
-          "id": "lot-hdfc-2",
-          "date": "2026-12-19",
-          "qty": 50,
-          "buyPrice": 848.50,
-          "ownMargin": 10606.25,
-          "charges": 120.00
+          "id": "lot-96f93ea5",
+          "date": "2026-12-08",
+          "qty": 10,
+          "buyPrice": 2121.19,
+          "ownMargin": 0,
+          "charges": 109.14,
+          "chargesAuto": true,
+          "chargesIncludePledge": true
         }
       ]
     }
