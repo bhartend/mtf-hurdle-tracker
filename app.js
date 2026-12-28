@@ -428,6 +428,8 @@ function sanitizeTranche(raw) {
   if (raw.chargesAuto === true) {
     out.chargesAuto = true;
     out.chargesIncludePledge = raw.chargesIncludePledge !== false;
+  } else if (raw.chargesAuto === false) {
+    out.chargesAuto = false;
   }
   if (raw.platform === 'dhan' || raw.platform === 'custom') {
     out.platform = raw.platform;
@@ -528,6 +530,8 @@ function serializePortfolioForExport(platform, holdings) {
         if (t.chargesAuto === true) {
           lot.chargesAuto = true;
           lot.chargesIncludePledge = t.chargesIncludePledge !== false;
+        } else if (t.chargesAuto === false) {
+          lot.chargesAuto = false;
         }
         if (t.platform === 'dhan' || t.platform === 'custom') {
           lot.platform = t.platform;
@@ -1227,6 +1231,7 @@ const dom = {
   resetRatesRepoBtn: document.getElementById('reset-rates-repo-btn'),
   rateHistoryList: document.getElementById('rate-history-list'),
   settingsRefreshBtn: document.getElementById('settings-refresh-btn'),
+  settingsAutoCalcChargesBtn: document.getElementById('settings-auto-calc-charges-btn'),
   settingsExportBtn: document.getElementById('settings-export-btn'),
   settingsImportBtn: document.getElementById('settings-import-btn'),
   settingsResetRepoBtn: document.getElementById('settings-reset-repo-btn'),
@@ -2598,7 +2603,8 @@ function openEditTrancheModal(symbol, lotId) {
     ? Number(holding.interestRate).toFixed(2)
     : state.settings.defaultRate.toFixed(2);
   dom.posCharges.value = lot.charges.toFixed(2);
-  dom.posChargesAuto.checked = lot.chargesAuto === true;
+  const isLegacyZeroCharges = lot.chargesAuto === undefined && Number(lot.charges) === 0;
+  dom.posChargesAuto.checked = lot.chargesAuto === true || isLegacyZeroCharges;
   dom.posChargesPledge.checked = lot.chargesIncludePledge !== false;
   dom.posManualLtp.value = (Number.isFinite(holding.manualLtp) && holding.manualLtp > 0)
     ? holding.manualLtp.toFixed(2)
@@ -2696,6 +2702,8 @@ dom.positionForm.addEventListener('submit', (event) => {
   if (chargesAuto) {
     tranchePayload.chargesAuto = true;
     tranchePayload.chargesIncludePledge = chargesIncludePledge;
+  } else {
+    tranchePayload.chargesAuto = false;
   }
 
   const holding = state.holdings.find((h) => h.symbol === symbol);
@@ -3169,6 +3177,72 @@ for (const dialog of document.querySelectorAll('dialog')) {
   });
 }
 
+async function autoCalcAllCharges() {
+  if (state.isShareMode) return;
+  const totalLots = state.holdings.reduce((acc, h) => acc + h.tranches.length, 0);
+  if (totalLots === 0) {
+    showToast('No tranches found to update.', 'neutral');
+    return;
+  }
+
+  const manualNonZeroLots = [];
+  let alreadyAutoCount = 0;
+  for (const h of state.holdings) {
+    for (const t of h.tranches) {
+      if (t.chargesAuto === true) alreadyAutoCount += 1;
+      else if (Number(t.charges) > 0) manualNonZeroLots.push({ symbol: h.symbol, lot: t });
+    }
+  }
+
+  if (alreadyAutoCount === totalLots) {
+    showToast('All tranches already use Dhan auto-calculated charges.', 'neutral');
+    return;
+  }
+
+  if (manualNonZeroLots.length > 0) {
+    const ok = await askConfirm({
+      title: 'Enable Dhan auto-charges on all tranches?',
+      message: `${manualNonZeroLots.length} tranche(s) already have manual non-zero charges. Switch all ${totalLots - alreadyAutoCount} remaining tranche(s) to Dhan auto-calculated round-trip charges (DP ₹14.75 & Pledge/Unpledge ₹47.20 once per holding)?`,
+      confirmLabel: 'Auto-Calc All',
+    });
+    if (!ok) return;
+  }
+
+  let updatedCount = 0;
+  let holdingCount = 0;
+  for (const h of state.holdings) {
+    const { evalLtp } = resolveHoldingLtp(h, state.settings, state.livePrices);
+    let holdingUpdated = false;
+    let fixedApplied = false;
+
+    for (const t of h.tranches) {
+      const applyFixedFees = !fixedApplied;
+      const wasAuto = t.chargesAuto === true;
+      const includePledgeFee = wasAuto ? (t.chargesIncludePledge !== false) : true;
+      const bd = computeDhanCharges({
+        buyValue: t.qty * t.buyPrice,
+        sellValue: t.qty * evalLtp,
+        includePledgeFee,
+        applyFixedFees,
+      });
+      if (!wasAuto) {
+        t.chargesAuto = true;
+        t.chargesIncludePledge = true;
+        updatedCount += 1;
+        holdingUpdated = true;
+      }
+      t.charges = bd.total;
+      fixedApplied = true;
+    }
+    if (holdingUpdated) holdingCount += 1;
+  }
+
+  persistHoldings();
+  renderAll();
+  closeModalSmooth(dom.settingsDialog);
+  showToast(`Enabled Dhan auto-charges on ${updatedCount} tranche(s) across ${holdingCount} holding(s).`, 'profit');
+}
+
 /* ==========================================================================
    Event Wiring
    ========================================================================== */
@@ -3180,6 +3254,7 @@ dom.emptyAddBtn.addEventListener('click', () => openAddModal(''));
 dom.emptyResetBtn.addEventListener('click', resetToRepoPositions);
 dom.exportBtn.addEventListener('click', exportPositionsJson);
 dom.bannerExportBtn.addEventListener('click', exportPositionsJson);
+dom.settingsAutoCalcChargesBtn.addEventListener('click', autoCalcAllCharges);
 dom.settingsExportBtn.addEventListener('click', exportPositionsJson);
 dom.bannerResetRepoBtn.addEventListener('click', resetToRepoPositions);
 dom.settingsResetRepoBtn.addEventListener('click', resetToRepoPositions);
