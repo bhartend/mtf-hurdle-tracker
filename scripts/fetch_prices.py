@@ -1,9 +1,9 @@
-"""Fetch latest NSE equity prices for MTF Hurdle Tracker via yfinance.
+"""Fetch latest NSE equity prices in batches via yfinance for MTF Hurdle Tracker.
 
-Reads unique stock symbols from data/positions.json, queries Yahoo Finance
-(appending `.NS` unless the symbol already ends with `.NS` or `.BO`),
-preserves prior prices if an individual ticker lookup fails, and writes
-two-decimal prices with an IST timestamp to data/prices.json.
+Decouples live prices from data/positions.json by fetching the full universe in
+data/nse_symbols.json (plus any extra tickers in data/positions.json), retrying
+missed tickers in smaller batches, preserving prior prices on transient lookup
+failures, and writing a compact minified data/prices.json with an IST timestamp.
 """
 
 from __future__ import annotations
@@ -17,13 +17,16 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import pandas as pd
 import yfinance as yf
 
 ROOT = Path(__file__).resolve().parent.parent
+SYMBOLS_FILE = ROOT / "data" / "nse_symbols.json"
 POSITIONS_FILE = ROOT / "data" / "positions.json"
 PRICES_FILE = ROOT / "data" / "prices.json"
 IST = ZoneInfo("Asia/Kolkata")
-MAX_RETRIES = 2
+BATCH_SIZE = 200
+RETRY_BATCH_SIZE = 50
 
 
 def normalize_symbol(raw: object) -> str:
@@ -40,25 +43,39 @@ def to_yahoo_ticker(symbol: str) -> str:
     return f"{symbol}.NS"
 
 
-def load_symbols(path: Path) -> list[str]:
-    if not path.exists():
-        raise FileNotFoundError(f"Positions file not found: {path}")
+def load_symbols(nse_path: Path, positions_path: Path) -> list[str]:
+    symbols: set[str] = set()
 
-    data = json.loads(path.read_text(encoding="utf-8"))
-    raw_positions = data if isinstance(data, list) else data.get("positions", [])
-    if not isinstance(raw_positions, list):
-        raise ValueError("data/positions.json must contain a JSON array or {'positions': [...]}")
+    if nse_path.exists():
+        try:
+            raw_nse = json.loads(nse_path.read_text(encoding="utf-8"))
+            if isinstance(raw_nse, list):
+                for entry in raw_nse:
+                    if isinstance(entry, dict):
+                        sym = normalize_symbol(entry.get("symbol"))
+                    else:
+                        sym = normalize_symbol(entry)
+                    if sym:
+                        symbols.add(sym)
+        except Exception as exc:
+            print(f"[warn] Could not read {nse_path.name}: {exc}", file=sys.stderr)
+    else:
+        print(f"[warn] NSE symbols file not found: {nse_path}", file=sys.stderr)
 
-    seen: set[str] = set()
-    symbols: list[str] = []
-    for entry in raw_positions:
-        if not isinstance(entry, dict):
-            continue
-        sym = normalize_symbol(entry.get("symbol"))
-        if sym and sym not in seen:
-            seen.add(sym)
-            symbols.append(sym)
-    return symbols
+    if positions_path.exists():
+        try:
+            data = json.loads(positions_path.read_text(encoding="utf-8"))
+            raw_positions = data if isinstance(data, list) else data.get("positions", [])
+            if isinstance(raw_positions, list):
+                for entry in raw_positions:
+                    if isinstance(entry, dict):
+                        sym = normalize_symbol(entry.get("symbol"))
+                        if sym:
+                            symbols.add(sym)
+        except Exception as exc:
+            print(f"[warn] Could not read {positions_path.name}: {exc}", file=sys.stderr)
+
+    return sorted(symbols)
 
 
 def load_previous_prices(path: Path) -> tuple[str | None, dict[str, float]]:
@@ -88,58 +105,71 @@ def load_previous_prices(path: Path) -> tuple[str | None, dict[str, float]]:
     return (str(last_updated) if last_updated else None), cleaned
 
 
-def extract_last_close(frame) -> float | None:
-    if frame is None or getattr(frame, "empty", True):
+def extract_last_close_from_series(series) -> float | None:
+    if series is None or getattr(series, "empty", True):
         return None
-    if "Close" not in frame.columns:
+    clean = series.dropna()
+    if clean.empty:
         return None
-    series = frame["Close"].dropna()
-    if series.empty:
+    try:
+        val = float(clean.iloc[-1])
+    except (TypeError, ValueError):
         return None
-    val = float(series.iloc[-1])
     if math.isfinite(val) and val > 0:
         return round(val, 2)
     return None
 
 
-def fetch_single_price(yahoo_symbol: str) -> float | None:
-    for attempt in range(1, MAX_RETRIES + 2):
-        # Primary method: yf.Ticker().history(period="5d") (compatible with yfinance 0.2.x and 1.x)
-        try:
-            hist = yf.Ticker(yahoo_symbol).history(period="5d")
-            price = extract_last_close(hist)
+def chunked(items: list[str], size: int) -> list[list[str]]:
+    return [items[i:i + size] for i in range(0, len(items), size)]
+
+
+def fetch_batch(symbols: list[str]) -> dict[str, float]:
+    if not symbols:
+        return {}
+    yahoo_map = {sym: to_yahoo_ticker(sym) for sym in symbols}
+    tickers = list(yahoo_map.values())
+
+    try:
+        df = yf.download(
+            tickers=tickers,
+            period="5d",
+            interval="1d",
+            group_by="ticker",
+            threads=True,
+            progress=False,
+            auto_adjust=False,
+        )
+    except Exception as exc:
+        print(f"[warn] Batch download failed ({len(symbols)} tickers): {exc}", file=sys.stderr)
+        return {}
+
+    if df is None or getattr(df, "empty", True):
+        return {}
+
+    found: dict[str, float] = {}
+    is_multi = isinstance(df.columns, pd.MultiIndex)
+
+    if is_multi:
+        level0 = set(df.columns.get_level_values(0))
+        level1 = set(df.columns.get_level_values(1))
+        for sym, ysym in yahoo_map.items():
+            series = None
+            if ysym in level0:
+                sub = df[ysym]
+                if "Close" in sub.columns:
+                    series = sub["Close"]
+            elif "Close" in level0 and ysym in level1:
+                series = df["Close"][ysym]
+            price = extract_last_close_from_series(series)
             if price is not None:
-                return price
-        except Exception as exc:
-            print(f"[warn] {yahoo_symbol} Ticker.history attempt {attempt} failed: {exc}", file=sys.stderr)
+                found[sym] = price
+    elif len(symbols) == 1 and "Close" in df.columns:
+        price = extract_last_close_from_series(df["Close"])
+        if price is not None:
+            found[symbols[0]] = price
 
-        # Fallback method: yf.download(..., multi_level_index=False)
-        try:
-            try:
-                dl = yf.download(
-                    yahoo_symbol,
-                    period="5d",
-                    multi_level_index=False,
-                    progress=False,
-                    auto_adjust=False,
-                )
-            except TypeError:
-                dl = yf.download(
-                    yahoo_symbol,
-                    period="5d",
-                    progress=False,
-                    auto_adjust=False,
-                )
-            price = extract_last_close(dl)
-            if price is not None:
-                return price
-        except Exception as exc:
-            print(f"[warn] {yahoo_symbol} yf.download attempt {attempt} failed: {exc}", file=sys.stderr)
-
-        if attempt <= MAX_RETRIES:
-            time.sleep(1.5 * attempt)
-
-    return None
+    return found
 
 
 def current_ist_timestamp() -> str:
@@ -147,7 +177,9 @@ def current_ist_timestamp() -> str:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Update data/prices.json from yfinance for NSE MTF holdings.")
+    parser = argparse.ArgumentParser(
+        description="Update compact data/prices.json from yfinance for the full NSE universe."
+    )
     parser.add_argument(
         "--force-timestamp",
         action="store_true",
@@ -155,51 +187,74 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    symbols = load_symbols(POSITIONS_FILE)
+    symbols = load_symbols(SYMBOLS_FILE, POSITIONS_FILE)
     prev_updated, prev_prices = load_previous_prices(PRICES_FILE)
 
     if not symbols:
-        print("[info] No symbols found in data/positions.json. Keeping existing prices.json.")
+        print("[warn] No symbols found in nse_symbols.json or positions.json. Keeping existing prices.json.")
         return 0
 
+    print(f"[info] Fetching {len(symbols)} NSE symbol(s) in batches of {BATCH_SIZE} at {current_ist_timestamp()}...")
+    fetched: dict[str, float] = {}
+    batches = chunked(symbols, BATCH_SIZE)
+    for idx, batch in enumerate(batches, start=1):
+        batch_prices = fetch_batch(batch)
+        fetched.update(batch_prices)
+        print(f"  [batch {idx:>2}/{len(batches)}] {len(batch_prices):>3}/{len(batch)} quoted")
+        if idx < len(batches):
+            time.sleep(0.5)
+
+    # Retry tickers that returned no data in pass 1 using smaller batches
+    missed = [sym for sym in symbols if sym not in fetched]
+    if missed:
+        print(f"[info] Retrying {len(missed)} unquoted symbol(s) in batches of {RETRY_BATCH_SIZE}...")
+        time.sleep(1.5)
+        for batch in chunked(missed, RETRY_BATCH_SIZE):
+            fetched.update(fetch_batch(batch))
+
     updated_prices: dict[str, float] = {}
-    fetched_count = 0
     preserved_count = 0
     missing_count = 0
 
-    print(f"[info] Fetching {len(symbols)} symbol(s) at {current_ist_timestamp()}...")
     for sym in symbols:
-        yahoo_sym = to_yahoo_ticker(sym)
-        price = fetch_single_price(yahoo_sym)
-        if price is not None:
-            updated_prices[sym] = price
-            fetched_count += 1
-            prev = prev_prices.get(sym)
-            delta = f" (was {prev:.2f})" if prev is not None and prev != price else ""
-            print(f"  [ok]   {sym:<14} ({yahoo_sym}) -> {price:.2f}{delta}")
+        if sym in fetched:
+            updated_prices[sym] = fetched[sym]
         elif sym in prev_prices:
             updated_prices[sym] = round(prev_prices[sym], 2)
             preserved_count += 1
-            print(f"  [keep] {sym:<14} ({yahoo_sym}) -> preserved {prev_prices[sym]:.2f}", file=sys.stderr)
         else:
             missing_count += 1
-            print(f"  [miss] {sym:<14} ({yahoo_sym}) -> no price available (skipped)", file=sys.stderr)
 
-    print(f"[summary] fetched={fetched_count}, preserved={preserved_count}, missing={missing_count}")
+    # Retain any extra previously-stored symbols not in nse_symbols.json
+    for sym, price in prev_prices.items():
+        if sym not in updated_prices:
+            updated_prices[sym] = round(price, 2)
 
-    prices_changed = updated_prices != prev_prices
+    ordered_prices = {k: updated_prices[k] for k in sorted(updated_prices)}
+    print(
+        f"[summary] total={len(ordered_prices)}, fetched={len(fetched)}, "
+        f"preserved={preserved_count}, missing={missing_count}"
+    )
+
+    if len(fetched) == 0 and prev_prices:
+        print("[warn] Zero quotes fetched this run; preserving existing data/prices.json.", file=sys.stderr)
+        return 0
+
+    prices_changed = ordered_prices != prev_prices
     if not prices_changed and prev_updated and not args.force_timestamp:
         print("[info] Prices unchanged; leaving data/prices.json untouched.")
         return 0
 
     payload = {
         "lastUpdated": current_ist_timestamp(),
-        "prices": updated_prices,
+        "prices": ordered_prices,
     }
     PRICES_FILE.parent.mkdir(parents=True, exist_ok=True)
-    PRICES_FILE.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    # Compact minified JSON keeps ~2,400 NSE quotes around ~45 KB (~14 KB gzipped)
+    compact = json.dumps(payload, separators=(",", ":")) + "\n"
+    PRICES_FILE.write_text(compact, encoding="utf-8")
     display_path = PRICES_FILE.relative_to(ROOT) if PRICES_FILE.is_relative_to(ROOT) else PRICES_FILE
-    print(f"[info] Wrote {display_path} (lastUpdated={payload['lastUpdated']}).")
+    print(f"[info] Wrote {display_path} ({len(compact)} bytes, lastUpdated={payload['lastUpdated']}).")
     return 0
 
 

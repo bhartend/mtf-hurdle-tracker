@@ -2811,5 +2811,30 @@ dialog form {
   gap: 10px 12px;
 }
 
+.gh-sync-section[hidden] {
+  display: none;
+}
+
+.privacy-chip {
+  color: var(--color-clearing);
+  border-color: var(--profit-border);
+  background-color: var(--profit-bg);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.privacy-icon {
+  inline-size: 13px;
+  block-size: 13px;
+  flex: none;
+}
+
+.owner-sync-optin {
+  padding-block-start: 8px;
+  border-block-start: 1px dashed var(--border-subtle);
+  font-size: 12px !important;
+}
+
+
 
 

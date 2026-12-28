@@ -55,6 +55,7 @@ const DEFAULT_SETTINGS = {
   platform: DEFAULT_PLATFORM,
   defaultRate: DEFAULT_CUSTOM_RATE,
   useLive: true,
+  ownerSyncEnabled: false,
 };
 
 const isShareMode = new URLSearchParams(window.location.search).get('share') === 'view';
@@ -1020,6 +1021,7 @@ function sanitizeSettings(raw) {
     platform: normalizePlatform(raw.platform, DEFAULT_PLATFORM),
     defaultRate: Number.isFinite(rate) && rate >= 0 && rate <= 100 ? round2(rate) : DEFAULT_CUSTOM_RATE,
     useLive: typeof raw.useLive === 'boolean' ? raw.useLive : true,
+    ownerSyncEnabled: raw.ownerSyncEnabled === true,
   };
 }
 
@@ -1260,6 +1262,8 @@ const dom = {
   resetRatesRepoBtn: document.getElementById('reset-rates-repo-btn'),
   rateHistoryList: document.getElementById('rate-history-list'),
   settingsRefreshBtn: document.getElementById('settings-refresh-btn'),
+  ghSyncSection: document.getElementById('gh-sync-section'),
+  settingOwnerSync: document.getElementById('setting-owner-sync'),
   ghSyncBadge: document.getElementById('gh-sync-badge'),
   ghTokenInput: document.getElementById('gh-token-input'),
   ghTokenToggleBtn: document.getElementById('gh-token-toggle-btn'),
@@ -1462,8 +1466,10 @@ function renderHeaderMeta() {
     dom.footerModeNote.textContent = state.priceMeta.lastUpdated
       ? `Read-only shared view · Updated ${state.priceMeta.lastUpdated}`
       : 'Read-only shared view · GitHub Pages';
+  } else if (state.settings.ownerSyncEnabled) {
+    dom.footerModeNote.textContent = 'Owner Sync enabled · Saved locally until pushed to GitHub';
   } else {
-    dom.footerModeNote.textContent = 'Owner mode · Edits saved locally, export positions.json to publish';
+    dom.footerModeNote.textContent = '100% Private · Saved locally on this device';
   }
 
   if (state.refreshing) {
@@ -1751,9 +1757,9 @@ function buildHoldingRowPair(h) {
       : 'src-tag';
   const tagText = h.ltpSource === 'live' ? 'LIVE' : h.ltpSource === 'pending' ? 'PEND' : 'MAN';
   const tagTitle = h.ltpSource === 'live'
-    ? 'Price from data/prices.json (yfinance)'
+    ? 'Live NSE price from data/prices.json'
     : h.ltpSource === 'pending'
-      ? 'No live price yet — Export positions.json → update repo → Run update_prices.yml'
+      ? 'Quote unavailable in current feed — enter a Manual LTP override if needed'
       : 'Manual LTP override';
   const tag = createEl('span', tagClass, tagText);
   tag.title = tagTitle;
@@ -1786,9 +1792,9 @@ function buildHoldingRowPair(h) {
   if (h.ltpSource === 'pending') {
     const tdLtp = createEl('td', 'col-num');
     tdLtp.dataset.value = '-1';
-    tdLtp.title = 'No live price yet — Export positions.json → update repo → Run update_prices.yml';
+    tdLtp.title = 'Quote not in current NSE feed — enter a Manual LTP override if needed';
     tdLtp.append(createEl('span', 'cell-primary text-muted', '—'));
-    tdLtp.append(createEl('span', 'cell-sub is-pending', 'Pending Sync'));
+    tdLtp.append(createEl('span', 'cell-sub is-pending', 'No Live Quote'));
     tr.append(tdLtp);
   } else {
     addCell(h.ltp, formatPrice(h.ltp), h.ltpSource === 'live' ? 'Repo feed' : 'Manual');
@@ -1813,7 +1819,7 @@ function buildHoldingRowPair(h) {
     ? `${formatSignedPct(h.roiOnValuePct)} on val (0% cash)`
     : `${formatSignedPct(h.netRoiPct)} on margin`;
   const pnlTitle = h.ltpSource === 'pending'
-    ? 'No live price yet — estimated using buy price until update_prices.yml runs'
+    ? 'Quote unavailable — estimated using buy price until a live quote or manual LTP is set'
     : '';
   addCell(h.netRealPnl, formatSignedINR(h.netRealPnl), roiSub, netTone, pnlTitle);
 
@@ -2062,7 +2068,7 @@ function renderAll() {
   state.lastSummary = summary;
   renderSummary(summary);
 
-  dom.localEditsBanner.hidden = !hasLocalOverrides();
+  dom.localEditsBanner.hidden = !state.settings.ownerSyncEnabled || !hasLocalOverrides();
   dom.countAll.textContent = String(allMetrics.length);
   dom.countClearing.textContent = String(summary.clearingCount);
   dom.countBleeding.textContent = String(summary.bleedingCount);
@@ -2480,7 +2486,7 @@ function updatePositionPreview() {
   } else if (liveRef !== null) {
     dom.posManualLtpHint.textContent = `Using live feed: ₹${formatPrice(liveRef)} (data/prices.json).`;
   } else if (sym) {
-    dom.posManualLtpHint.textContent = `No live price yet for ${sym} — shows Pending Sync until update_prices.yml runs.`;
+    dom.posManualLtpHint.textContent = `No live quote found for ${sym} — enter a Manual LTP override if needed.`;
   } else {
     dom.posManualLtpHint.textContent = 'Leave blank to use live feed from data/prices.json.';
   }
@@ -2765,7 +2771,7 @@ dom.positionForm.addEventListener('submit', (event) => {
           : null;
         toastMsg = liveVal !== null
           ? `Updated ${symbol} — cleared manual LTP, now using live ₹${formatPrice(liveVal)}.`
-          : `Updated ${symbol} — cleared manual LTP (Pending Sync until update_prices.yml runs).`;
+          : `Updated ${symbol} — cleared manual LTP (no live quote found in current feed).`;
       } else {
         toastMsg = `Updated tranche for ${symbol}.`;
       }
@@ -3117,6 +3123,8 @@ function populateSettingsModal() {
   dom.settingPlatform.value = state.settings.platform;
   dom.settingDefaultRate.value = state.settings.defaultRate.toFixed(2);
   dom.settingUseLive.checked = state.settings.useLive;
+  dom.settingOwnerSync.checked = state.settings.ownerSyncEnabled === true;
+  dom.ghSyncSection.hidden = !dom.settingOwnerSync.checked;
   renderGithubSyncSection();
   renderSettingsSyncStatus();
   renderSettingsSlabSection();
@@ -3212,6 +3220,14 @@ dom.resetRatesRepoBtn.addEventListener('click', () => {
   showToast('Reset rates to repository data/rates.json.', 'profit');
 });
 
+dom.settingOwnerSync.addEventListener('change', () => {
+  const enabled = dom.settingOwnerSync.checked;
+  dom.ghSyncSection.hidden = !enabled;
+  state.settings.ownerSyncEnabled = enabled;
+  persistSettings();
+  renderAll();
+});
+
 dom.settingsForm.addEventListener('submit', (event) => {
   event.preventDefault();
   const rate = Number(dom.settingDefaultRate.value);
@@ -3219,9 +3235,10 @@ dom.settingsForm.addEventListener('submit', (event) => {
     platform: normalizePlatform(dom.settingPlatform.value, DEFAULT_PLATFORM),
     defaultRate: Number.isFinite(rate) && rate >= 0 && rate <= 100 ? round2(rate) : DEFAULT_CUSTOM_RATE,
     useLive: dom.settingUseLive.checked,
+    ownerSyncEnabled: dom.settingOwnerSync.checked,
   };
   persistSettings();
-  if (!state.isShareMode) {
+  if (!state.isShareMode && state.settings.ownerSyncEnabled) {
     state.githubSync = readGithubSyncFromForm();
     persistGithubSync();
   }

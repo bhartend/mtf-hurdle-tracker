@@ -32,9 +32,16 @@
           <span class="meta-label">AS OF</span>
           <time id="as-of-date" class="mono">—</time>
         </div>
-        <div class="meta-chip status-chip" id="feed-status-chip" title="Latest NSE price feed status from data/prices.json">
+        <div class="meta-chip status-chip" id="feed-status-chip" title="Latest NSE price feed status from data/prices.json (full NSE universe)">
           <span class="status-dot" aria-hidden="true"></span>
           <span id="feed-status-text">LOADING FEED</span>
+        </div>
+        <div class="meta-chip privacy-chip owner-only" id="privacy-chip" title="No account or login required — all your positions stay privately in this browser's localStorage">
+          <svg class="privacy-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <rect x="3.5" y="7" width="9" height="6.5" rx="1.2" stroke="currentColor" stroke-width="1.4"/>
+            <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+          </svg>
+          <span>100% Private &middot; Saved on your device</span>
         </div>
       </div>
 
@@ -56,11 +63,11 @@
           <span>Share Tracker</span>
         </button>
 
-        <button type="button" id="export-btn" class="btn btn-ghost owner-only" title="Download grouped tranches positions.json for the GitHub repo">
+        <button type="button" id="export-btn" class="btn btn-ghost owner-only" title="Download a JSON backup of your positions for safekeeping or transferring to another device">
           <svg class="btn-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
             <path d="M8 2.5v7.5m0 0-3-3m3 3 3-3M3 13h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
-          <span>Export positions.json</span>
+          <span>Export Backup</span>
         </button>
 
         <button type="button" id="import-btn" class="btn btn-ghost owner-only" title="Import positions.json backup (supports grouped tranches or legacy flat format)">
@@ -585,13 +592,13 @@
         </details>
       </section>
 
-      <!-- Optional One-Click GitHub Sync (Owner Mode only — token stays in localStorage) -->
-      <section class="data-tools gh-sync-section owner-only" aria-label="One-Click GitHub Sync">
+      <!-- Optional One-Click GitHub Sync (hidden unless Owner Sync toggle is enabled) -->
+      <section class="data-tools gh-sync-section owner-only" id="gh-sync-section" aria-label="One-Click GitHub Sync" hidden>
         <div class="slab-section-head">
           <div>
-            <h3 class="snippet-title">GitHub Sync <span class="label-opt">(Optional · Browser Only)</span></h3>
+            <h3 class="snippet-title">GitHub Sync <span class="label-opt">(Owner Mode · Browser Only)</span></h3>
             <p class="snippet-desc">
-              Commit <code>data/positions.json</code> directly to GitHub and trigger <code>update_prices.yml</code> in one click.
+              Commit <code>data/positions.json</code> directly to GitHub to update the public <code>?share=view</code> book.
             </p>
           </div>
           <span class="gh-status-pill mono" id="gh-sync-badge">Not configured</span>
@@ -640,23 +647,27 @@
             </svg>
             <span class="gh-push-label">Save &amp; Push to GitHub</span>
           </button>
-          <span class="field-hint mono gh-sync-meta" id="gh-sync-status-text">Fallback: Export positions.json works without a token.</span>
+          <span class="field-hint mono gh-sync-meta" id="gh-sync-status-text">Fallback: Export JSON works without a token.</span>
         </div>
       </section>
 
-      <!-- Publishing Workflow Note -->
-      <section class="data-tools" aria-label="Publish and backup tools">
-        <h3 class="snippet-title">Publish &amp; Data Tools</h3>
+      <!-- Backup & Restore + Optional Owner Sync Toggle -->
+      <section class="data-tools" aria-label="Backup and restore tools">
+        <h3 class="snippet-title">Backup &amp; Restore (JSON)</h3>
         <p class="snippet-desc">
-          Local edits save in your browser immediately. To update the public <code>?share=view</code> page, click <strong>Export positions.json</strong> and replace <code>data/positions.json</code> in your GitHub repository.
+          <strong>100% Private &middot; Saved on your device.</strong> No GitHub account or login needed. Use Export/Import JSON to back up your portfolio or transfer it to another device.
         </p>
         <div class="data-tools-row">
           <button type="button" id="settings-auto-calc-charges-btn" class="btn btn-sm btn-secondary" title="Enable Dhan auto-calculated round-trip charges on all existing tranches (DP & Pledge once per holding)">Auto-Calc All Charges</button>
-          <button type="button" id="settings-export-btn" class="btn btn-sm btn-secondary">Export positions.json</button>
+          <button type="button" id="settings-export-btn" class="btn btn-sm btn-secondary">Export JSON Backup</button>
           <button type="button" id="settings-import-btn" class="btn btn-sm btn-secondary">Import JSON</button>
-          <button type="button" id="settings-reset-repo-btn" class="btn btn-sm btn-ghost">Reset to Repo Positions</button>
+          <button type="button" id="settings-reset-repo-btn" class="btn btn-sm btn-ghost">Reset to Sample Book</button>
           <button type="button" id="settings-clear-all-btn" class="btn btn-sm btn-danger-ghost">Clear All</button>
         </div>
+        <label class="toggle-row owner-sync-optin owner-only">
+          <input type="checkbox" id="setting-owner-sync">
+          <span>Enable <strong>Owner Sync</strong> (optional — reveals GitHub PAT sync &amp; local-edits banner for publishing <code>data/positions.json</code>)</span>
+        </label>
       </section>
 
       <div class="modal-footer">
