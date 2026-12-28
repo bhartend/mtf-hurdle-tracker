@@ -2772,4 +2772,44 @@ dialog form {
   vertical-align: middle;
 }
 
+/* ==========================================================================
+   Optional One-Click GitHub Sync Panel
+   ========================================================================== */
+
+.gh-status-pill {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: var(--radius-xs);
+  color: var(--text-secondary);
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  white-space: nowrap;
+}
+
+.gh-status-pill[data-tone="profit"] {
+  color: var(--color-clearing);
+  background-color: var(--profit-bg);
+  border-color: var(--profit-border);
+}
+
+.gh-status-pill[data-tone="loss"] {
+  color: var(--color-bleeding);
+  background-color: var(--loss-bg);
+  border-color: var(--loss-border);
+}
+
+.gh-sync-section .data-tools-row {
+  align-items: center;
+}
+
+.gh-sync-meta {
+  align-self: center;
+}
+
+.gh-target-details .form-grid {
+  gap: 10px 12px;
+}
+
+
 

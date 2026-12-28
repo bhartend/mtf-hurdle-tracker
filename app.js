@@ -10,6 +10,15 @@ const STORAGE_KEYS = {
   positions: 'mtf_hurdle_positions_v2',
   settings: 'mtf_hurdle_settings_v2',
   ratesOverride: 'mtf_hurdle_rates_override_v1',
+  githubSync: 'mtf_hurdle_github_sync_v1',
+};
+
+const DEFAULT_GITHUB_SYNC = {
+  repo: 'bhartend/mtf-hurdle-tracker',
+  branch: 'main',
+  path: 'data/positions.json',
+  workflow: 'update_prices.yml',
+  token: '',
 };
 
 const DATA_URLS = {
@@ -1014,6 +1023,18 @@ function sanitizeSettings(raw) {
   };
 }
 
+function sanitizeGithubSync(raw) {
+  if (!raw || typeof raw !== 'object') return { ...DEFAULT_GITHUB_SYNC };
+  const cleanStr = (val, fallback) => (typeof val === 'string' && val.trim() ? val.trim() : fallback);
+  return {
+    repo: cleanStr(raw.repo, DEFAULT_GITHUB_SYNC.repo).replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/i, '').replace(/^\/+|\/+$/g, ''),
+    branch: cleanStr(raw.branch, DEFAULT_GITHUB_SYNC.branch),
+    path: cleanStr(raw.path, DEFAULT_GITHUB_SYNC.path).replace(/^\/+/, ''),
+    workflow: cleanStr(raw.workflow, DEFAULT_GITHUB_SYNC.workflow).replace(/^.*\//, ''),
+    token: typeof raw.token === 'string' ? raw.token.trim() : '',
+  };
+}
+
 function parsePriceMap(rawPrices) {
   const out = {};
   if (!rawPrices || typeof rawPrices !== 'object' || Array.isArray(rawPrices)) return out;
@@ -1046,6 +1067,8 @@ const state = {
   acLastPickTs: 0,
   expandedSymbols: new Set(),
   settings: { ...DEFAULT_SETTINGS },
+  githubSync: { ...DEFAULT_GITHUB_SYNC },
+  githubSyncing: false,
   livePrices: {},
   priceMeta: { lastUpdated: null, count: 0, error: null },
   lastSummary: null,
@@ -1055,6 +1078,11 @@ const state = {
   marginMode: 'pct',
   refreshing: false,
 };
+
+function persistGithubSync() {
+  if (state.isShareMode) return;
+  safeWriteJSON(STORAGE_KEYS.githubSync, sanitizeGithubSync(state.githubSync));
+}
 
 function persistHoldings() {
   if (state.isShareMode) return;
@@ -1142,6 +1170,7 @@ const dom = {
 
   // Banners
   localEditsBanner: document.getElementById('local-edits-banner'),
+  bannerGhPushBtn: document.getElementById('banner-gh-push-btn'),
   bannerExportBtn: document.getElementById('banner-export-btn'),
   bannerResetRepoBtn: document.getElementById('banner-reset-repo-btn'),
   syncBanner: document.getElementById('sync-banner'),
@@ -1231,6 +1260,17 @@ const dom = {
   resetRatesRepoBtn: document.getElementById('reset-rates-repo-btn'),
   rateHistoryList: document.getElementById('rate-history-list'),
   settingsRefreshBtn: document.getElementById('settings-refresh-btn'),
+  ghSyncBadge: document.getElementById('gh-sync-badge'),
+  ghTokenInput: document.getElementById('gh-token-input'),
+  ghTokenToggleBtn: document.getElementById('gh-token-toggle-btn'),
+  ghTokenClearBtn: document.getElementById('gh-token-clear-btn'),
+  ghTargetSummary: document.getElementById('gh-target-summary'),
+  ghRepoInput: document.getElementById('gh-repo-input'),
+  ghBranchInput: document.getElementById('gh-branch-input'),
+  ghPathInput: document.getElementById('gh-path-input'),
+  ghWorkflowInput: document.getElementById('gh-workflow-input'),
+  settingsGhPushBtn: document.getElementById('settings-gh-push-btn'),
+  ghSyncStatusText: document.getElementById('gh-sync-status-text'),
   settingsAutoCalcChargesBtn: document.getElementById('settings-auto-calc-charges-btn'),
   settingsExportBtn: document.getElementById('settings-export-btn'),
   settingsImportBtn: document.getElementById('settings-import-btn'),
@@ -2889,10 +2929,195 @@ function renderSettingsSlabSection() {
   dom.rateHistoryList.replaceChildren(histFrag);
 }
 
+function renderGithubSyncSection() {
+  if (state.isShareMode) return;
+  const cfg = state.githubSync;
+  dom.ghTokenInput.value = cfg.token || '';
+  dom.ghTokenInput.type = 'password';
+  dom.ghTokenToggleBtn.textContent = 'Show';
+  dom.ghTokenClearBtn.hidden = !cfg.token;
+  dom.ghRepoInput.value = cfg.repo;
+  dom.ghBranchInput.value = cfg.branch;
+  dom.ghPathInput.value = cfg.path;
+  dom.ghWorkflowInput.value = cfg.workflow;
+  dom.ghTargetSummary.textContent = `${cfg.repo} · ${cfg.branch}`;
+  if (cfg.token) {
+    dom.ghSyncBadge.dataset.tone = 'profit';
+    dom.ghSyncBadge.textContent = 'Token saved locally';
+    dom.ghSyncStatusText.textContent = `Ready to push ${cfg.path} → ${cfg.repo} (${cfg.branch}).`;
+  } else {
+    dom.ghSyncBadge.dataset.tone = 'neutral';
+    dom.ghSyncBadge.textContent = 'Not configured';
+    dom.ghSyncStatusText.textContent = 'Fallback: Export positions.json works without a token.';
+  }
+}
+
+function readGithubSyncFromForm() {
+  return sanitizeGithubSync({
+    repo: dom.ghRepoInput.value,
+    branch: dom.ghBranchInput.value,
+    path: dom.ghPathInput.value,
+    workflow: dom.ghWorkflowInput.value,
+    token: dom.ghTokenInput.value,
+  });
+}
+
+function encodeBase64Utf8(str) {
+  const bytes = new TextEncoder().encode(str);
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+function setGithubSyncBusy(busy, label = 'Save & Push to GitHub') {
+  state.githubSyncing = busy;
+  for (const btn of [dom.bannerGhPushBtn, dom.settingsGhPushBtn]) {
+    if (!btn) continue;
+    btn.disabled = busy;
+    btn.classList.toggle('is-spinning', busy);
+    const span = btn.querySelector('.gh-push-label');
+    if (span) span.textContent = label;
+  }
+}
+
+async function pushPositionsToGitHub({ fromSettings = false } = {}) {
+  if (state.isShareMode || state.githubSyncing) return;
+
+  if (fromSettings) {
+    state.githubSync = readGithubSyncFromForm();
+    persistGithubSync();
+    renderGithubSyncSection();
+  }
+
+  const cfg = state.githubSync;
+  if (!cfg.token) {
+    showToast('Add a GitHub fine-grained token in Settings to enable one-click sync (or use Export positions.json).', 'neutral');
+    if (!dom.settingsDialog.open) {
+      populateSettingsModal();
+      dom.settingsDialog.showModal();
+    }
+    dom.ghTokenInput.focus();
+    return;
+  }
+
+  const parts = cfg.repo.split('/').filter(Boolean);
+  if (parts.length !== 2) {
+    showToast('Repository must be in owner/repo format (e.g. bhartend/mtf-hurdle-tracker).', 'loss');
+    return;
+  }
+  const [owner, repo] = parts;
+  const encodedPath = cfg.path.split('/').map(encodeURIComponent).join('/');
+  const encodedBranch = encodeURIComponent(cfg.branch);
+  const apiBase = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
+  const headers = {
+    Accept: 'application/vnd.github+json',
+    Authorization: `Bearer ${cfg.token}`,
+    'X-GitHub-Api-Version': '2022-11-28',
+  };
+
+  setGithubSyncBusy(true, 'Pushing...');
+  showToast('Pushing positions.json...', 'neutral');
+  dom.ghSyncStatusText.textContent = 'Pushing positions.json...';
+
+  try {
+    // 1. Fetch current file sha (if present)
+    const getRes = await fetch(`${apiBase}/contents/${encodedPath}?ref=${encodedBranch}`, {
+      method: 'GET',
+      headers,
+      cache: 'no-store',
+    });
+
+    let currentSha = null;
+    if (getRes.ok) {
+      const existing = await getRes.json();
+      currentSha = existing && typeof existing.sha === 'string' ? existing.sha : null;
+    } else if (getRes.status !== 404) {
+      if (getRes.status === 401 || getRes.status === 403) {
+        throw new Error(`GitHub auth failed (HTTP ${getRes.status}) — check token expiry and Contents: Read & Write permission.`);
+      }
+      throw new Error(`Could not read ${cfg.path} on GitHub (HTTP ${getRes.status}).`);
+    }
+
+    // 2. Commit updated data/positions.json (never includes token or localStorage settings)
+    const payload = serializePortfolioForExport(state.settings.platform, state.holdings);
+    const jsonText = JSON.stringify(payload, null, 2) + '\n';
+    const putBody = {
+      message: `Update ${cfg.path} via MTF Hurdle Tracker`,
+      content: encodeBase64Utf8(jsonText),
+      branch: cfg.branch,
+    };
+    if (currentSha) putBody.sha = currentSha;
+
+    const putRes = await fetch(`${apiBase}/contents/${encodedPath}`, {
+      method: 'PUT',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify(putBody),
+    });
+
+    if (!putRes.ok) {
+      if (putRes.status === 401 || putRes.status === 403) {
+        throw new Error(`Push denied (HTTP ${putRes.status}) — grant Contents: Read & Write to your fine-grained token.`);
+      }
+      if (putRes.status === 409) {
+        throw new Error('Conflict (HTTP 409) — data/positions.json changed remotely. Refresh and try again.');
+      }
+      throw new Error(`Failed to commit ${cfg.path} (HTTP ${putRes.status}).`);
+    }
+
+    // Update repo baseline snapshot immediately so "Local edits active" banner clears
+    const syncedNorm = normalizePortfolioPayload(payload, state.settings.platform);
+    state.repoPlatform = syncedNorm.platform;
+    state.repoHoldings = syncedNorm.holdings;
+    state.repoLoaded = true;
+    renderAll();
+
+    // 3. Dispatch update_prices.yml workflow
+    setGithubSyncBusy(true, 'Fetching...');
+    showToast('Triggering live price fetch...', 'neutral');
+    dom.ghSyncStatusText.textContent = 'Triggering live price fetch...';
+
+    const dispatchRes = await fetch(
+      `${apiBase}/actions/workflows/${encodeURIComponent(cfg.workflow)}/dispatches`,
+      {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ref: cfg.branch }),
+      }
+    );
+
+    if (!dispatchRes.ok) {
+      if (dispatchRes.status === 401 || dispatchRes.status === 403) {
+        throw new Error(`${cfg.path} pushed, but workflow dispatch failed (HTTP ${dispatchRes.status}) — grant Actions: Read & Write permission.`);
+      }
+      throw new Error(`${cfg.path} pushed, but failed to trigger ${cfg.workflow} (HTTP ${dispatchRes.status}).`);
+    }
+
+    dom.ghSyncBadge.dataset.tone = 'profit';
+    dom.ghSyncBadge.textContent = 'Synced';
+    dom.ghSyncStatusText.textContent = 'Synced! Prices updating (~30s).';
+    showSyncBanner('Synced positions.json to GitHub and triggered update_prices.yml (~30s). Click Refresh Prices shortly.', 'success');
+    showToast('Synced! Prices updating (~30s).', 'profit');
+    if (fromSettings && dom.settingsDialog.open) closeModalSmooth(dom.settingsDialog);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'GitHub sync failed.';
+    dom.ghSyncBadge.dataset.tone = 'loss';
+    dom.ghSyncBadge.textContent = 'Sync error';
+    dom.ghSyncStatusText.textContent = msg;
+    showSyncBanner(msg, 'error');
+    showToast(msg, 'loss');
+  } finally {
+    setGithubSyncBusy(false, 'Save & Push to GitHub');
+  }
+}
+
 function populateSettingsModal() {
   dom.settingPlatform.value = state.settings.platform;
   dom.settingDefaultRate.value = state.settings.defaultRate.toFixed(2);
   dom.settingUseLive.checked = state.settings.useLive;
+  renderGithubSyncSection();
   renderSettingsSyncStatus();
   renderSettingsSlabSection();
 }
@@ -2996,6 +3221,10 @@ dom.settingsForm.addEventListener('submit', (event) => {
     useLive: dom.settingUseLive.checked,
   };
   persistSettings();
+  if (!state.isShareMode) {
+    state.githubSync = readGithubSyncFromForm();
+    persistGithubSync();
+  }
   persistHoldings();
   renderAll();
   closeModalSmooth(dom.settingsDialog);
@@ -3253,6 +3482,32 @@ dom.toolbarAddBtn.addEventListener('click', () => openAddModal(''));
 dom.emptyAddBtn.addEventListener('click', () => openAddModal(''));
 dom.emptyResetBtn.addEventListener('click', resetToRepoPositions);
 dom.exportBtn.addEventListener('click', exportPositionsJson);
+dom.bannerGhPushBtn.addEventListener('click', () => pushPositionsToGitHub({ fromSettings: false }));
+dom.settingsGhPushBtn.addEventListener('click', () => pushPositionsToGitHub({ fromSettings: true }));
+dom.ghTokenToggleBtn.addEventListener('click', () => {
+  const isHidden = dom.ghTokenInput.type === 'password';
+  dom.ghTokenInput.type = isHidden ? 'text' : 'password';
+  dom.ghTokenToggleBtn.textContent = isHidden ? 'Hide' : 'Show';
+});
+dom.ghTokenClearBtn.addEventListener('click', () => {
+  dom.ghTokenInput.value = '';
+  dom.ghTokenInput.type = 'password';
+  dom.ghTokenToggleBtn.textContent = 'Show';
+  state.githubSync.token = '';
+  persistGithubSync();
+  renderGithubSyncSection();
+  showToast('Removed saved GitHub token from this browser.', 'neutral');
+});
+dom.ghTokenInput.addEventListener('input', () => {
+  dom.ghTokenClearBtn.hidden = dom.ghTokenInput.value.trim() === '';
+});
+for (const inp of [dom.ghRepoInput, dom.ghBranchInput]) {
+  inp.addEventListener('input', () => {
+    const r = dom.ghRepoInput.value.trim() || DEFAULT_GITHUB_SYNC.repo;
+    const b = dom.ghBranchInput.value.trim() || DEFAULT_GITHUB_SYNC.branch;
+    dom.ghTargetSummary.textContent = `${r} · ${b}`;
+  });
+}
 dom.bannerExportBtn.addEventListener('click', exportPositionsJson);
 dom.settingsAutoCalcChargesBtn.addEventListener('click', autoCalcAllCharges);
 dom.settingsExportBtn.addEventListener('click', exportPositionsJson);
@@ -3334,6 +3589,7 @@ function init() {
     document.body.classList.add('is-share-mode');
   } else {
     state.settings = sanitizeSettings(safeReadJSON(STORAGE_KEYS.settings, DEFAULT_SETTINGS));
+    state.githubSync = sanitizeGithubSync(safeReadJSON(STORAGE_KEYS.githubSync, DEFAULT_GITHUB_SYNC));
   }
   updateSharePopover();
   renderAll();
