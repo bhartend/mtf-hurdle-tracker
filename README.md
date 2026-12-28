@@ -12,7 +12,8 @@ mtf-hurdle-tracker/
 ├── data/
 │   ├── positions.json                # Shared portfolio (platform + grouped tranches)
 │   ├── prices.json                   # Auto-updated NSE LTPs + IST timestamp
-│   └── rates.json                    # Date-stamped broker flat-slab rate history
+│   ├── rates.json                    # Date-stamped broker flat-slab rate history
+│   └── nse_symbols.json              # Official NSE EQ ticker/name list for live autocomplete
 ├── scripts/
 │   ├── fetch_prices.py               # yfinance NSE price updater with retry/fallback
 │   └── fetch_rates.py                # Daily Dhan MTF slab checker (appends history on change)
@@ -31,6 +32,8 @@ mtf-hurdle-tracker/
   - Dhan slabs are applied **flat** across the entire active funded balance (e.g., crossing ₹5,00,000 steps the whole balance from `12.49%` to `13.49%`).
   - Cumulative interest accrues **day by day across `effectiveFrom` dates** so future broker rate changes never distort past accrued interest.
   - Settings modal shows the active slab table, `lastChecked` IST timestamp, history log, and a manual **Override / Add Rate Change** editor (+ **Export rates.json**).
+- **100% Pledge-Collateral Support (`₹0 / 0%` Own Cash Margin)**: Enter `0` or `0%` when funding entirely via pledged shares. Interest computes on 100% of position value, `PLEDGE` tags appear on margin cells, ROI falls back to Position Value (%), and XIRR displays `N/A (0% Cash)` with zero `NaN`/`Infinity` values.
+- **Live NSE Stock Symbol Autocomplete (`data/nse_symbols.json`)**: Search 2,400+ official NSE EQ equities by symbol or company name (e.g., typing `deepak` suggests `DEEPAKNTR — Deepak Nitrite Limited`) with full keyboard navigation (`ArrowUp`/`ArrowDown`/`Enter`/`Escape`).
 - **Coin-Style Expandable Stock Rows**: Aggregated summary per NSE symbol with smooth drawer displaying a **Holding Summary** sidebar (Qty, Avg Buy, Wtd Avg Days, Own Margin, MTF Funded, Cum. Interest, Charges, Break-Even, **Holding XIRR**) and a **Transactions / Tranches** sub-table (per-lot Days, Int. + Charges with historical rate splits, Net P&L ₹/%, Edit/Delete).
 - **Owner Mode vs Read-Only Share Mode (`?share=view`)**:
   - Owner Mode (`/`): local edits saved in `localStorage`; click **Export positions.json** to publish updates to GitHub.

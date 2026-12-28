@@ -16,6 +16,7 @@ const DATA_URLS = {
   positions: './data/positions.json',
   prices: './data/prices.json',
   rates: './data/rates.json',
+  symbols: './data/nse_symbols.json',
 };
 
 const DEFAULT_PLATFORM = 'dhan';
@@ -125,6 +126,13 @@ function formatSlabRange(slab, prevMax) {
 }
 
 function formatXIRR(xirrResult) {
+  if (xirrResult?.isPledgeZeroCash) {
+    return {
+      text: 'N/A (0% Cash)',
+      title: '100% pledge-funded (₹0.00 cash outflow) — cash XIRR is undefined; see ROI on position value.',
+      tone: 'neutral',
+    };
+  }
   if (!xirrResult || !Number.isFinite(xirrResult.pct)) {
     return { text: '—', title: 'Insufficient data to compute XIRR', tone: 'neutral' };
   }
@@ -329,7 +337,7 @@ function sanitizeTranche(raw) {
 
   if (!Number.isFinite(qty) || qty <= 0) return null;
   if (!Number.isFinite(buyPrice) || buyPrice <= 0) return null;
-  if (!Number.isFinite(ownMargin) || ownMargin <= 0) return null;
+  if (!Number.isFinite(ownMargin) || ownMargin < 0) return null;
   if (!Number.isFinite(charges) || charges < 0) return null;
 
   const posVal = qty * buyPrice;
@@ -464,7 +472,7 @@ function computeXIRR(trancheFlows, terminalEquity) {
     return { pct: NaN, wipedOut: false };
   }
   const totalOutflow = trancheFlows.reduce((acc, f) => acc + f.outflow, 0);
-  if (totalOutflow <= 0) return { pct: NaN, wipedOut: false };
+  if (totalOutflow <= 0) return { pct: NaN, wipedOut: false, isPledgeZeroCash: true };
   if (terminalEquity <= 0) return { pct: -100, wipedOut: true };
   if (Math.abs(terminalEquity - totalOutflow) < 1e-6) return { pct: 0, wipedOut: false };
 
@@ -696,7 +704,9 @@ function computePortfolioMetrics(holdings, todayISO, settings, livePrices, rates
       const currentValueLot = lc.qty * ltp;
       const grossPnlLot = currentValueLot - lc.positionValue;
       const netPnlLot = grossPnlLot - totalFrictionLot;
-      const netPnlPctLot = lc.ownMargin > 0 ? (netPnlLot / lc.ownMargin) * 100 : 0;
+      const isPledgeLot = lc.ownMargin <= 0;
+      const netPnlPctLot = lc.ownMargin > 0 ? (netPnlLot / lc.ownMargin) * 100 : null;
+      const roiOnValLot = lc.positionValue > 0 ? (netPnlLot / lc.positionValue) * 100 : 0;
       const beLot = lc.qty > 0 ? (lc.positionValue + totalFrictionLot) / lc.qty : 0;
 
       hQty += lc.qty;
@@ -707,7 +717,7 @@ function computePortfolioMetrics(holdings, todayISO, settings, livePrices, rates
       hCumInt += lc.cumulativeInterest;
       hCharges += lc.charges;
       hWeightedDays += lc.daysHeld * lc.positionValue;
-      hFlows.push({ outflow: lc.ownMargin, daysHeld: lc.daysHeld });
+      if (lc.ownMargin > 0) hFlows.push({ outflow: lc.ownMargin, daysHeld: lc.daysHeld });
 
       for (const [r, d] of lc.rateBuckets.entries()) {
         hRateBuckets.set(r, (hRateBuckets.get(r) || 0) + d);
@@ -734,6 +744,8 @@ function computePortfolioMetrics(holdings, todayISO, settings, livePrices, rates
         grossPnl: grossPnlLot,
         netPnl: netPnlLot,
         netPnlPct: netPnlPctLot,
+        roiOnValuePct: roiOnValLot,
+        isPledge: isPledgeLot,
         breakEvenPrice: beLot,
         isClearing: cleanZero(netPnlLot) > 0,
         rateSplitText: lc.rateBuckets.size > 1 ? formatRateBreakdown(lc.rateBuckets) : '',
@@ -746,14 +758,16 @@ function computePortfolioMetrics(holdings, todayISO, settings, livePrices, rates
     const hCurVal = hQty * ltp;
     const hGross = hCurVal - hInvested;
     const hNet = hGross - hFriction;
-    const hRoi = hOwnMargin > 0 ? (hNet / hOwnMargin) * 100 : 0;
+    const hIsPledge = hOwnMargin <= 0;
+    const hRoi = hOwnMargin > 0 ? (hNet / hOwnMargin) * 100 : null;
+    const hRoiOnVal = hInvested > 0 ? (hNet / hInvested) * 100 : 0;
     const hMarginPct = hInvested > 0 ? (hOwnMargin / hInvested) * 100 : 0;
-    const hLev = hOwnMargin > 0 ? hInvested / hOwnMargin : 0;
+    const hLev = hOwnMargin > 0 ? hInvested / hOwnMargin : null;
     const hBe = hQty > 0 ? (hInvested + hFriction) / hQty : 0;
     const hDistBe = hBe > 0 ? ((ltp - hBe) / hBe) * 100 : 0;
     const hWtdDays = hInvested > 0 ? hWeightedDays / hInvested : 0;
     const hClearing = cleanZero(hNet) > 0;
-    const hXirr = computeXIRR(hFlows, hOwnMargin + hNet);
+    const hXirr = hIsPledge ? { pct: NaN, wipedOut: false, isPledgeZeroCash: true } : computeXIRR(hFlows, hOwnMargin + hNet);
 
     const appliedRate = holdingPlatform === 'dhan' ? todayDhanSlab.annualRate : holdingCustomRate;
     const appliedDailyRate = holdingPlatform === 'dhan' ? todayDhanSlab.dailyRate : round4(holdingCustomRate / 365);
@@ -786,6 +800,8 @@ function computePortfolioMetrics(holdings, todayISO, settings, livePrices, rates
       grossPnl: hGross,
       netRealPnl: hNet,
       netRoiPct: hRoi,
+      roiOnValuePct: hRoiOnVal,
+      isPledge: hIsPledge,
       breakEvenPrice: hBe,
       distanceToBePct: hDistBe,
       isClearing: hClearing,
@@ -814,13 +830,15 @@ function computePortfolioMetrics(holdings, todayISO, settings, livePrices, rates
     else bleedingCount++;
   }
 
-  const netRoiPct = ownMargin > 0 ? (netPnl / ownMargin) * 100 : 0;
+  const isAllPledge = invested > 0 && ownMargin <= 0;
+  const netRoiPct = ownMargin > 0 ? (netPnl / ownMargin) * 100 : null;
+  const roiOnValuePct = invested > 0 ? (netPnl / invested) * 100 : 0;
   const avgRate = funded > 0 ? weightedRateNum / funded : todayDhanSlab.annualRate;
   const ownSharePct = invested > 0 ? (ownMargin / invested) * 100 : 0;
   const fundedSharePct = invested > 0 ? (funded / invested) * 100 : 0;
-  const leverage = ownMargin > 0 ? invested / ownMargin : 0;
+  const leverage = ownMargin > 0 ? invested / ownMargin : null;
   const weightedAvgDays = invested > 0 ? weightedDaysNum / invested : 0;
-  const xirr = computeXIRR(allFlows, ownMargin + netPnl);
+  const xirr = isAllPledge ? { pct: NaN, wipedOut: false, isPledgeZeroCash: true } : computeXIRR(allFlows, ownMargin + netPnl);
 
   return {
     holdings: holdingMetrics,
@@ -839,6 +857,8 @@ function computePortfolioMetrics(holdings, todayISO, settings, livePrices, rates
       grossPnl,
       netPnl,
       netRoiPct,
+      roiOnValuePct,
+      isAllPledge,
       avgRate,
       ownSharePct,
       fundedSharePct,
@@ -912,6 +932,10 @@ const state = {
   repoRatesData: cloneRates(DEFAULT_RATES_FALLBACK),
   ratesHasOverride: false,
   ratesMeta: { lastChecked: DEFAULT_RATES_FALLBACK.dhan.lastChecked, error: null },
+  nseSymbols: [],
+  acMatches: [],
+  acActiveIndex: -1,
+  acLastPickTs: 0,
   expandedSymbols: new Set(),
   settings: { ...DEFAULT_SETTINGS },
   livePrices: {},
@@ -1042,7 +1066,7 @@ const dom = {
   posOriginalSymbol: document.getElementById('pos-original-symbol'),
   posTrancheId: document.getElementById('pos-tranche-id'),
   posSymbol: document.getElementById('pos-symbol'),
-  existingSymbolsList: document.getElementById('existing-symbols-list'),
+  symbolAcList: document.getElementById('symbol-ac-list'),
   posSymbolModeHint: document.getElementById('pos-symbol-mode-hint'),
   posEntryDate: document.getElementById('pos-entry-date'),
   posQty: document.getElementById('pos-qty'),
@@ -1332,7 +1356,7 @@ function renderSummary(s) {
   }
 
   dom.kpiFunded.textContent = formatINR(s.funded);
-  dom.kpiFundedSub.textContent = `Avg ${formatPct(s.avgRate)} p.a. · ${inrFormatter.format(s.leverage)}x lev.`;
+  dom.kpiFundedSub.textContent = s.leverage !== null ? `Avg ${formatPct(s.avgRate)} p.a. · ${inrFormatter.format(s.leverage)}x lev.` : `Avg ${formatPct(s.avgRate)} p.a. · 100% Pledge`;
 
   dom.kpiDailyBurn.textContent = '';
   dom.kpiDailyBurn.append(formatINR(s.dailyBurn), createEl('span', 'kpi-unit', '/day'));
@@ -1351,7 +1375,7 @@ function renderSummary(s) {
   dom.kpiNetPnl.textContent = hasData ? formatSignedINR(s.netPnl) : '₹0.00';
   dom.kpiNetPnl.classList.toggle('text-profit', pnlTone === 'profit');
   dom.kpiNetPnl.classList.toggle('text-loss', pnlTone === 'loss');
-  dom.kpiNetRoi.textContent = hasData ? formatSignedPct(s.netRoiPct) : '0.00%';
+  if (!hasData) { dom.kpiNetRoi.textContent = '0.00%'; dom.kpiNetRoi.title = ''; } else if (s.netRoiPct !== null) { dom.kpiNetRoi.textContent = formatSignedPct(s.netRoiPct); dom.kpiNetRoi.title = 'Net return on own cash margin'; } else { dom.kpiNetRoi.textContent = `${formatSignedPct(s.roiOnValuePct)} val`; dom.kpiNetRoi.title = '100% pledge collateral (0% cash margin) — showing ROI on Position Value'; }
   dom.kpiNetPnlSub.textContent = `Gross ${formatSignedINR(s.grossPnl)} · ${s.clearingCount}C / ${s.bleedingCount}B`;
 
   const xirrFmt = formatXIRR(s.xirr);
@@ -1401,7 +1425,7 @@ function buildDrawerContent(h) {
   addStat('Total Qty', qtyFormatter.format(h.totalQty));
   addStat('Avg Buy Price', `₹${formatPrice(h.avgBuyPrice)}`);
   addStat('Wtd Avg Days', `${inrFormatter.format(h.weightedAvgDays)} d`);
-  addStat('Own Margin', `${formatINR(h.totalOwnMargin)} (${formatPct(h.marginPct)})`);
+  addStat('Own Margin', h.isPledge ? '₹0.00 (0% Cash · Pledge)' : `${formatINR(h.totalOwnMargin)} (${formatPct(h.marginPct)})`);
   addStat('MTF Funded', formatINR(h.totalFunded));
   addStat('Cum. Interest', formatINR(h.cumulativeInterest), h.cumulativeInterest > 0 ? 'text-loss' : '', h.rateTooltip);
   addStat('Brok. + Taxes', formatINR(h.totalCharges));
@@ -1467,7 +1491,13 @@ function buildDrawerContent(h) {
 
     const tdMargin = createEl('td', 'col-num');
     tdMargin.append(createEl('span', 'cell-primary', formatINR(t.ownMargin)));
-    tdMargin.append(createEl('span', 'cell-sub', formatPct(t.marginPct)));
+    if (t.isPledge) {
+      const pSub = createEl('span', 'cell-sub');
+      pSub.append('0.00% cash', createEl('span', 'pledge-tag', 'PLEDGE'));
+      tdMargin.append(pSub);
+    } else {
+      tdMargin.append(createEl('span', 'cell-sub', formatPct(t.marginPct)));
+    }
     tr.append(tdMargin);
 
     const tdFriction = createEl('td', 'col-num text-loss');
@@ -1480,7 +1510,15 @@ function buildDrawerContent(h) {
     tr.append(tdFriction);
 
     tr.append(createEl('td', `col-num ${netTone}`, formatSignedINR(t.netPnl)));
-    tr.append(createEl('td', `col-num ${netTone}`, formatSignedPct(t.netPnlPct)));
+    const tdPct = createEl('td', `col-num ${netTone}`);
+    if (t.isPledge) {
+      tdPct.title = '0% cash margin (100% pledge collateral) — showing net ROI on Position Value';
+      tdPct.append(createEl('span', 'cell-primary', formatSignedPct(t.roiOnValuePct)));
+      tdPct.append(createEl('span', 'cell-sub', 'on pos. val'));
+    } else {
+      tdPct.textContent = formatSignedPct(t.netPnlPct);
+    }
+    tr.append(tdPct);
 
     const tdAct = createEl('td', 'tranche-actions-col owner-only');
     const wrap = createEl('div', 'row-actions');
@@ -1563,12 +1601,26 @@ function buildHoldingRowPair(h) {
 
   addCell(h.avgBuyPrice, formatPrice(h.avgBuyPrice), `Wtd avg · ${inrFormatter.format(h.weightedAvgDays)}d`);
   addCell(h.ltp, formatPrice(h.ltp), h.ltpSource === 'live' ? 'Repo feed' : 'Manual');
-  addCell(h.totalInvested, formatINR(h.totalInvested), `Own: ${formatINR(h.totalOwnMargin)} (${formatPct(h.marginPct)})`);
+  const tdInv = createEl('td', 'col-num');
+  tdInv.dataset.value = String(h.totalInvested);
+  tdInv.append(createEl('span', 'cell-primary', formatINR(h.totalInvested)));
+  const invSub = createEl('span', 'cell-sub');
+  if (h.isPledge) {
+    invSub.append('Own: ₹0.00', createEl('span', 'pledge-tag', 'PLEDGE'));
+  } else {
+    invSub.textContent = `Own: ${formatINR(h.totalOwnMargin)} (${formatPct(h.marginPct)})`;
+  }
+  tdInv.append(invSub);
+  tr.append(tdInv);
+
   addCell(h.totalFunded, formatINR(h.totalFunded), `${formatINR(h.dailyInterest)}/day · ${formatPct(h.interestRate)}`);
   addCell(h.totalFriction, formatINR(h.totalFriction), `BE ₹${formatPrice(h.breakEvenPrice)} (${formatSignedPct(h.distanceToBePct)})`, h.totalFriction > 0 ? 'text-loss' : '', h.rateTooltip);
 
   const netTone = h.isClearing ? 'text-profit' : 'text-loss';
-  addCell(h.netRealPnl, formatSignedINR(h.netRealPnl), `${formatSignedPct(h.netRoiPct)} on margin`, netTone);
+  const roiSub = h.isPledge
+    ? `${formatSignedPct(h.roiOnValuePct)} on val (0% cash)`
+    : `${formatSignedPct(h.netRoiPct)} on margin`;
+  addCell(h.netRealPnl, formatSignedINR(h.netRealPnl), roiSub, netTone);
 
   const tdStatus = createEl('td', 'col-left col-status');
   tdStatus.dataset.value = h.statusSortKey;
@@ -1612,7 +1664,8 @@ function renderFooterTotals(s) {
   tr.append(createEl('td', 'col-num', formatINR(s.invested)));
   tr.append(createEl('td', 'col-num', formatINR(s.funded)));
   tr.append(createEl('td', 'col-num text-loss', formatINR(s.totalFriction)));
-  tr.append(createEl('td', `col-num ${netTone}`, `${formatSignedINR(s.netPnl)} (${formatSignedPct(s.netRoiPct)})`));
+  const footPct = s.netRoiPct !== null ? formatSignedPct(s.netRoiPct) : `${formatSignedPct(s.roiOnValuePct)} val`;
+  tr.append(createEl('td', `col-num ${netTone}`, `${formatSignedINR(s.netPnl)} (${footPct})`));
   tr.append(createEl('td', 'col-left', `${s.clearingCount}C / ${s.bleedingCount}B`));
 
   dom.tfoot.append(tr);
@@ -1643,13 +1696,146 @@ function sortHoldingObjects(holdings) {
 }
 
 function refreshExistingSymbolsDatalist() {
-  const frag = document.createDocumentFragment();
-  for (const h of state.holdings) {
-    const opt = document.createElement('option');
-    opt.value = h.symbol;
-    frag.append(opt);
+  // Replaced by live NSE symbol autocomplete dropdown (#symbol-ac-list)
+}
+
+async function loadNseSymbols() {
+  try {
+    const res = await fetch(DATA_URLS.symbols);
+    if (!res.ok) return;
+    const list = await res.json();
+    if (Array.isArray(list)) {
+      state.nseSymbols = list
+        .filter((s) => s && typeof s.symbol === 'string' && typeof s.name === 'string')
+        .map((s) => ({
+          symbol: s.symbol.trim().toUpperCase(),
+          name: s.name.trim(),
+          _symLower: s.symbol.trim().toLowerCase(),
+          _nameLower: s.name.trim().toLowerCase(),
+        }));
+    }
+  } catch (err) {
+    console.warn('Could not load data/nse_symbols.json:', err);
   }
-  dom.existingSymbolsList.replaceChildren(frag);
+}
+
+function getSymbolSuggestions(queryRaw) {
+  const q = String(queryRaw || '').trim().toLowerCase().replace(/^nse:s*/i, '');
+  if (q.length < 1) return [];
+
+  const inBookSet = new Set(state.holdings.map((h) => h.symbol));
+  const pool = [...state.nseSymbols];
+  const known = new Set(pool.map((p) => p.symbol));
+  for (const h of state.holdings) {
+    if (!known.has(h.symbol)) {
+      pool.push({ symbol: h.symbol, name: 'In your MTF book', _symLower: h.symbol.toLowerCase(), _nameLower: '' });
+    }
+  }
+
+  const scored = [];
+  for (const item of pool) {
+    let rank = 99;
+    if (item._symLower === q) rank = 0;
+    else if (item._symLower.startsWith(q)) rank = 1;
+    else if (item._nameLower.startsWith(q) || item._nameLower.includes(' ' + q)) rank = 2;
+    else if (item._symLower.includes(q) || item._nameLower.includes(q)) rank = 3;
+    else continue;
+
+    scored.push({ symbol: item.symbol, name: item.name, inBook: inBookSet.has(item.symbol), rank });
+  }
+
+  scored.sort((a, b) => {
+    if (a.rank !== b.rank) return a.rank - b.rank;
+    if (a.inBook !== b.inBook) return a.inBook ? -1 : 1;
+    return collator.compare(a.symbol, b.symbol);
+  });
+  return scored.slice(0, 12);
+}
+
+function closeSymbolDropdown() {
+  state.acMatches = [];
+  state.acActiveIndex = -1;
+  dom.symbolAcList.hidden = true;
+  dom.symbolAcList.replaceChildren();
+  dom.posSymbol.setAttribute('aria-expanded', 'false');
+  dom.posSymbol.setAttribute('aria-activedescendant', '');
+}
+
+function setAcActiveIndex(idx) {
+  const options = dom.symbolAcList.querySelectorAll('.ac-option');
+  if (options.length === 0) {
+    state.acActiveIndex = -1;
+    dom.posSymbol.setAttribute('aria-activedescendant', '');
+    return;
+  }
+  const wrapped = ((idx % options.length) + options.length) % options.length;
+  state.acActiveIndex = wrapped;
+  options.forEach((opt, i) => {
+    const selected = i === wrapped;
+    opt.setAttribute('aria-selected', String(selected));
+    if (selected) {
+      dom.posSymbol.setAttribute('aria-activedescendant', opt.id);
+      opt.scrollIntoView({ block: 'nearest' });
+    }
+  });
+}
+
+function selectSymbolSuggestion(symbol) {
+  state.acLastPickTs = Date.now();
+  dom.posSymbol.value = symbol;
+  closeSymbolDropdown();
+  syncFieldsWhenExistingSymbolPicked();
+}
+
+function renderSymbolDropdown() {
+  if (dom.posSymbol.readOnly) {
+    closeSymbolDropdown();
+    return;
+  }
+  const raw = dom.posSymbol.value.trim();
+  if (raw.length < 1) {
+    closeSymbolDropdown();
+    return;
+  }
+  const matches = getSymbolSuggestions(raw);
+  state.acMatches = matches;
+  state.acActiveIndex = -1;
+
+  const frag = document.createDocumentFragment();
+  if (matches.length === 0) {
+    const li = createEl('li', 'ac-empty', 'No exact NSE match — you can still enter a custom ticker.');
+    li.setAttribute('role', 'option');
+    li.setAttribute('aria-disabled', 'true');
+    frag.append(li);
+  } else {
+    matches.forEach((item, idx) => {
+      const li = createEl('li', 'ac-option');
+      li.id = `ac-opt-${idx}`;
+      li.setAttribute('role', 'option');
+      li.setAttribute('aria-selected', idx === 0 ? 'true' : 'false');
+      li.dataset.symbol = item.symbol;
+
+      const left = createEl('span', 'ac-sym-group');
+      left.append(createEl('span', 'ac-sym', item.symbol));
+      if (item.inBook) left.append(createEl('span', 'ac-inbook', 'IN BOOK'));
+
+      const right = createEl('span', 'ac-name', item.name);
+      right.title = item.name;
+      li.append(left, right);
+
+      li.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        selectSymbolSuggestion(item.symbol);
+      });
+      frag.append(li);
+    });
+    state.acActiveIndex = 0;
+  }
+
+  dom.symbolAcList.replaceChildren(frag);
+  dom.symbolAcList.hidden = false;
+  dom.posSymbol.setAttribute('aria-expanded', 'true');
+  dom.posSymbol.setAttribute('aria-activedescendant', matches.length > 0 ? 'ac-opt-0' : '');
 }
 
 function updateToggleAllButton(visibleSymbols) {
@@ -1737,7 +1923,8 @@ function renderAll() {
     funded: visFunded,
     totalFriction: visFriction,
     netPnl: visNet,
-    netRoiPct: visOwn > 0 ? (visNet / visOwn) * 100 : 0,
+    netRoiPct: visOwn > 0 ? (visNet / visOwn) * 100 : null,
+    roiOnValuePct: visInvested > 0 ? (visNet / visInvested) * 100 : 0,
     clearingCount: visC,
     bleedingCount: visB,
     _unused: visibleTotals,
@@ -1920,7 +2107,7 @@ if (!('closedBy' in HTMLDialogElement.prototype)) {
 }
 
 for (const dialog of document.querySelectorAll('dialog')) {
-  dialog.addEventListener('cancel', (event) => { event.preventDefault(); closeModalSmooth(dialog); });
+  dialog.addEventListener('cancel', (event) => { if (dialog === dom.positionDialog && !dom.symbolAcList.hidden) { event.preventDefault(); closeSymbolDropdown(); return; } event.preventDefault(); closeModalSmooth(dialog); });
 }
 
 /* ==========================================================================
@@ -1962,7 +2149,7 @@ function setMarginMode(mode, convertCurrentValue = true) {
   if (convertCurrentValue && prevMode !== state.marginMode) {
     const posVal = (Number(dom.posQty.value) || 0) * (Number(dom.posBuyPrice.value) || 0);
     const cur = Number(dom.posMarginInput.value);
-    if (posVal > 0 && Number.isFinite(cur) && cur > 0) {
+    if (posVal > 0 && Number.isFinite(cur) && cur >= 0) {
       dom.posMarginInput.value = state.marginMode === 'pct'
         ? Math.min(100, (cur / posVal) * 100).toFixed(2)
         : ((Math.min(100, cur) / 100) * posVal).toFixed(2);
@@ -1973,7 +2160,7 @@ function setMarginMode(mode, convertCurrentValue = true) {
 
 function getOwnMarginFromForm(posValue) {
   const raw = Number(dom.posMarginInput.value);
-  if (!Number.isFinite(raw) || raw <= 0) return { ownMargin: NaN, pct: NaN };
+  if (!Number.isFinite(raw) || raw < 0) return { ownMargin: NaN, pct: NaN };
   if (state.marginMode === 'pct') {
     if (posValue <= 0) return { ownMargin: NaN, pct: raw };
     return { ownMargin: (raw / 100) * posValue, pct: raw };
@@ -2028,14 +2215,18 @@ function updatePositionPreview() {
   const buy = Number(dom.posBuyPrice.value) || 0;
   const posVal = qty * buy;
   const { ownMargin, pct } = getOwnMarginFromForm(posVal);
-  const newFunded = (posVal > 0 && Number.isFinite(ownMargin) && ownMargin > 0 && ownMargin <= posVal)
+  const hasValidMargin = Number.isFinite(ownMargin) && ownMargin >= 0;
+  const newFunded = (posVal > 0 && hasValidMargin && ownMargin <= posVal)
     ? posVal - ownMargin
     : 0;
 
-  if (posVal > 0 && Number.isFinite(ownMargin) && ownMargin > 0) {
+  if (posVal > 0 && hasValidMargin) {
     if (ownMargin > posVal) {
       dom.marginConvertedHint.textContent = `Exceeds tranche value (${formatINR(posVal)}). Reduce own margin.`;
       dom.marginConvertedHint.classList.add('text-loss');
+    } else if (ownMargin === 0) {
+      dom.marginConvertedHint.classList.remove('text-loss');
+      dom.marginConvertedHint.textContent = `0.00% cash (100% Pledge collateral) · Funded: ${formatINR(newFunded)}`;
     } else {
       dom.marginConvertedHint.classList.remove('text-loss');
       dom.marginConvertedHint.textContent = state.marginMode === 'pct'
@@ -2044,7 +2235,7 @@ function updatePositionPreview() {
     }
   } else {
     dom.marginConvertedHint.classList.remove('text-loss');
-    dom.marginConvertedHint.textContent = 'Enter Quantity & Buy Price to see margin % / funded split.';
+    dom.marginConvertedHint.textContent = 'Enter Quantity & Buy Price to see margin % / funded split (0% = 100% pledge funded).';
   }
 
   // Platform & Live Auto-Slab Badge
@@ -2087,7 +2278,7 @@ function updatePositionPreview() {
   const charges = Math.max(0, Number(dom.posCharges.value) || 0);
   const date = dom.posEntryDate.value || state.todayISO;
 
-  if (qty <= 0 || buy <= 0 || !Number.isFinite(ownMargin) || ownMargin <= 0 || ownMargin > posVal) {
+  if (qty <= 0 || buy <= 0 || !Number.isFinite(ownMargin) || ownMargin < 0 || ownMargin > posVal) {
     dom.pvPosVal.textContent = formatINR(posVal);
     dom.pvFunded.textContent = '₹0.00';
     dom.pvDays.textContent = `${Math.max(1, calendarDaysBetween(date, state.todayISO))} d`;
@@ -2108,7 +2299,9 @@ function updatePositionPreview() {
   const friction = cumInt + charges;
   const gross = (qty * evalLtp) - posVal;
   const net = gross - friction;
-  const roi = ownMargin > 0 ? (net / ownMargin) * 100 : 0;
+  const roiText = ownMargin > 0
+    ? formatSignedPct((net / ownMargin) * 100)
+    : `${formatSignedPct(posVal > 0 ? (net / posVal) * 100 : 0)} on val · Pledge`;
   const be = qty > 0 ? (posVal + friction) / qty : 0;
   const isClearing = cleanZero(net) > 0;
 
@@ -2119,7 +2312,7 @@ function updatePositionPreview() {
   dom.pvCumInt.textContent = formatINR(cumInt);
   dom.pvFriction.textContent = formatINR(friction);
   dom.pvBreakEven.textContent = `₹${formatPrice(be)}`;
-  dom.pvNetPnl.textContent = `${formatSignedINR(net)} (${formatSignedPct(roi)})`;
+  dom.pvNetPnl.textContent = `${formatSignedINR(net)} (${roiText})`;
   dom.pvNetPnl.className = `preview-v ${isClearing ? 'text-profit' : 'text-loss'}`;
   dom.previewStatusBadge.className = `status-badge ${isClearing ? 'badge-profit' : 'badge-loss'}`;
   dom.previewStatusBadge.textContent = isClearing ? 'CLEARING HURDLE' : 'BLEEDING INTEREST';
@@ -2158,6 +2351,7 @@ function openAddModal(presetSymbol = '') {
 
   setMarginMode('pct', false);
   dom.posMarginInput.value = '25.00';
+  closeSymbolDropdown();
   updateSymbolModeHint();
   updatePositionPreview();
   dom.positionDialog.showModal();
@@ -2193,6 +2387,7 @@ function openEditTrancheModal(symbol, lotId) {
 
   setMarginMode('inr', false);
   dom.posMarginInput.value = lot.ownMargin.toFixed(2);
+  closeSymbolDropdown();
   updateSymbolModeHint();
   updatePositionPreview();
   dom.positionDialog.showModal();
@@ -2206,6 +2401,7 @@ function showFormError(msg) {
 dom.positionForm.addEventListener('submit', (event) => {
   event.preventDefault();
   if (state.isShareMode) return;
+  if (Date.now() - state.acLastPickTs < 350) return;
   dom.posFormError.hidden = true;
 
   const symbol = normalizeSymbol(dom.posSymbol.value);
@@ -2241,8 +2437,8 @@ dom.positionForm.addEventListener('submit', (event) => {
 
   const posVal = qty * buyPrice;
   const { ownMargin } = getOwnMarginFromForm(posVal);
-  if (!Number.isFinite(ownMargin) || ownMargin <= 0) {
-    showFormError('Own Margin must be greater than 0.');
+  if (!Number.isFinite(ownMargin) || ownMargin < 0) {
+    showFormError('Own Margin cannot be negative.');
     dom.posMarginInput.focus();
     return;
   }
@@ -2317,12 +2513,46 @@ for (const input of [dom.posSymbol, dom.posEntryDate, dom.posQty, dom.posBuyPric
   input.addEventListener('input', updatePositionPreview);
   input.addEventListener('change', updatePositionPreview);
 }
-dom.posSymbol.addEventListener('input', updateSymbolModeHint);
+dom.posSymbol.addEventListener('input', () => {
+  updateSymbolModeHint();
+  renderSymbolDropdown();
+});
+dom.posSymbol.addEventListener('focus', () => {
+  if (!dom.posSymbol.readOnly && dom.symbolAcList.hidden && dom.posSymbol.value.trim().length >= 1) {
+    renderSymbolDropdown();
+  }
+});
+dom.posSymbol.addEventListener('keydown', (event) => {
+  const isOpen = !dom.symbolAcList.hidden && state.acMatches.length > 0;
+  if (event.key === 'ArrowDown') {
+    if (!isOpen) renderSymbolDropdown();
+    if (state.acMatches.length > 0) {
+      event.preventDefault();
+      setAcActiveIndex(state.acActiveIndex + 1);
+    }
+  } else if (event.key === 'ArrowUp' && isOpen) {
+    event.preventDefault();
+    setAcActiveIndex(state.acActiveIndex - 1);
+  } else if (event.key === 'Enter' && (!dom.symbolAcList.hidden || Date.now() - state.acLastPickTs < 350)) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (isOpen && state.acActiveIndex >= 0) {
+      const picked = state.acMatches[state.acActiveIndex];
+      if (picked) selectSymbolSuggestion(picked.symbol);
+    }
+  } else if (event.key === 'Escape' && !dom.symbolAcList.hidden) {
+    event.preventDefault();
+    event.stopPropagation();
+    closeSymbolDropdown();
+  }
+});
 dom.posSymbol.addEventListener('change', syncFieldsWhenExistingSymbolPicked);
 dom.posSymbol.addEventListener('blur', () => {
+  closeSymbolDropdown();
   dom.posSymbol.value = normalizeSymbol(dom.posSymbol.value);
   syncFieldsWhenExistingSymbolPicked();
 });
+dom.positionDialog.addEventListener('close', closeSymbolDropdown);
 dom.marginModeInr.addEventListener('click', () => setMarginMode('inr', true));
 dom.marginModePct.addEventListener('click', () => setMarginMode('pct', true));
 
@@ -2791,6 +3021,7 @@ function init() {
   }
   updateSharePopover();
   renderAll();
+  loadNseSymbols();
   loadRepoData({ isInitial: true, notify: false });
 }
 

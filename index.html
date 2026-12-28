@@ -347,9 +347,11 @@
       <div class="form-grid">
         <div class="field">
           <label for="pos-symbol">Stock Symbol (NSE)</label>
-          <input type="text" id="pos-symbol" list="existing-symbols-list" class="input mono uppercase" placeholder="e.g. POWERGRID" required autocomplete="off" autofocus>
-          <datalist id="existing-symbols-list"></datalist>
-          <span class="field-hint mono" id="pos-symbol-mode-hint">Enter a new NSE ticker or pick an existing one to add a tranche.</span>
+          <div class="ac-wrap">
+            <input type="text" id="pos-symbol" class="input mono uppercase" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="symbol-ac-list" aria-activedescendant="" placeholder="Search e.g. DEEPAK or POWERGRID" required autocomplete="off" spellcheck="false" autofocus>
+            <ul id="symbol-ac-list" class="ac-dropdown" role="listbox" aria-label="NSE stock suggestions" hidden></ul>
+          </div>
+          <span class="field-hint mono" id="pos-symbol-mode-hint">Search by NSE symbol or company name (e.g. deepak &rarr; DEEPAKNTR).</span>
         </div>
 
         <div class="field">
@@ -370,7 +372,7 @@
 
         <div class="field field-span-2">
           <div class="field-label-row">
-            <label for="pos-margin-input">Own Margin Put Up (This Tranche)</label>
+            <label for="pos-margin-input">Own Cash Margin Put Up <span class="label-opt">(0 allowed for pledge)</span></label>
             <div class="segmented" role="group" aria-label="Own margin input mode">
               <button type="button" id="margin-mode-inr" class="seg-btn is-active" data-mode="inr" aria-pressed="true">₹ Amount</button>
               <button type="button" id="margin-mode-pct" class="seg-btn" data-mode="pct" aria-pressed="false">% Margin</button>
@@ -378,9 +380,9 @@
           </div>
           <div class="input-with-affix">
             <span class="affix mono" id="margin-affix">₹</span>
-            <input type="number" id="pos-margin-input" class="input mono" min="0.01" step="0.01" placeholder="25000.00" required>
+            <input type="number" id="pos-margin-input" class="input mono" min="0" step="0.01" placeholder="0.00 for 100% pledge collateral" required>
           </div>
-          <span class="field-hint mono" id="margin-converted-hint">Enter Quantity &amp; Buy Price to see margin % / funded split.</span>
+          <span class="field-hint mono" id="margin-converted-hint">Enter Quantity &amp; Buy Price to see margin % / funded split (0% = 100% pledge funded).</span>
         </div>
 
         <div class="field field-span-2">

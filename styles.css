@@ -2311,3 +2311,108 @@ dialog form {
 .rate-split-note {
   color: var(--accent-fg) !important;
 }
+
+/* ==========================================================================
+   NSE Stock Symbol Autocomplete Dropdown & Pledge Badge
+   ========================================================================== */
+
+.ac-wrap {
+  position: relative;
+}
+
+.ac-dropdown {
+  position: absolute;
+  inset-block-start: calc(100% + 4px);
+  inset-inline-start: 0;
+  inline-size: min(440px, calc(100vw - 3rem));
+  max-block-size: 260px;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0.25rem;
+  list-style: none;
+  background-color: #0e1520;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-xs);
+  box-shadow: 0 16px 38px rgba(0, 0, 0, 0.72);
+  z-index: 40;
+}
+
+.ac-dropdown[hidden] {
+  display: none;
+}
+
+.ac-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.44rem 0.6rem;
+  border-radius: 2px;
+  cursor: pointer;
+  border: 1px solid transparent;
+}
+
+.ac-option:hover,
+.ac-option[aria-selected="true"] {
+  background-color: var(--bg-hover);
+  border-color: rgba(56, 189, 248, 0.4);
+}
+
+.ac-sym-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex: none;
+}
+
+.ac-sym {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: var(--text-primary);
+}
+
+.ac-inbook {
+  font-family: var(--font-mono);
+  font-size: 0.56rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  padding: 0.06rem 0.28rem;
+  border-radius: 2px;
+  color: var(--accent-fg);
+  background-color: var(--accent-bg);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+}
+
+.ac-name {
+  font-size: 0.71rem;
+  color: var(--text-secondary);
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-inline-size: 0;
+}
+
+.ac-empty {
+  padding: 0.55rem 0.65rem;
+  font-size: 0.73rem;
+  color: var(--text-muted);
+}
+
+.pledge-tag {
+  display: inline-flex;
+  align-items: center;
+  font-family: var(--font-mono);
+  font-size: 0.56rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  padding: 0.05rem 0.28rem;
+  margin-inline-start: 0.3rem;
+  border-radius: 2px;
+  color: var(--accent-fg);
+  background-color: var(--accent-bg);
+  border: 1px solid rgba(56, 189, 248, 0.38);
+  vertical-align: middle;
+}
