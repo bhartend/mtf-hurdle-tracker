@@ -3,10 +3,13 @@ name: Update NSE Prices
 on:
   workflow_dispatch:
   schedule:
-    # NSE market hours (Mon–Fri): 09:15 IST (03:45 UTC) to 15:30 IST (10:00 UTC), every 30 min, plus EOD at 16:00 IST (10:30 UTC)
+    # All cron expressions are strictly in UTC (IST - 5h 30m), Mon–Fri only:
+    # 09:15 IST (03:45 UTC)
     - cron: '45 3 * * 1-5'
+    # 09:45–15:15 IST every 30 min (04:15–09:45 UTC)
     - cron: '15,45 4-9 * * 1-5'
-    - cron: '15,30 10 * * 1-5'
+    # 15:45 IST final intraday (10:15 UTC) & 16:07 IST EOD closing run (10:37 UTC, off top/half-hour to reduce queue delays)
+    - cron: '15,37 10 * * 1-5'
 
 permissions:
   contents: write

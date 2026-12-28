@@ -881,7 +881,8 @@ function computePortfolioMetrics(holdings, todayISO, settings, livePrices, rates
     const hMarginPct = hInvested > 0 ? (hOwnMargin / hInvested) * 100 : 0;
     const hLev = hOwnMargin > 0 ? hInvested / hOwnMargin : null;
     const hBe = hQty > 0 ? (hInvested + hFriction) / hQty : 0;
-    const hDistBe = hBe > 0 ? ((evalLtp - hBe) / hBe) * 100 : 0;
+    const hBeGapPerShare = hBe - evalLtp;
+    const hMoveToBePct = evalLtp > 0 ? ((hBe - evalLtp) / evalLtp) * 100 : 0;
     const hWtdDays = hInvested > 0 ? hWeightedDays / hInvested : 0;
     const hClearing = cleanZero(hNet) > 0;
     const hXirr = hIsPledge ? { pct: NaN, wipedOut: false, isPledgeZeroCash: true } : computeXIRR(hFlows, hOwnMargin + hNet);
@@ -921,7 +922,9 @@ function computePortfolioMetrics(holdings, todayISO, settings, livePrices, rates
       roiOnValuePct: hRoiOnVal,
       isPledge: hIsPledge,
       breakEvenPrice: hBe,
-      distanceToBePct: hDistBe,
+      beGapPerShare: hBeGapPerShare,
+      moveToBePct: hMoveToBePct,
+      distanceToBePct: hMoveToBePct,
       isClearing: hClearing,
       statusLabel: hClearing ? 'CLEARING HURDLE' : 'BLEEDING INTEREST',
       statusSortKey: hClearing ? 'CLEARING' : 'BLEEDING',
@@ -1815,7 +1818,33 @@ function buildHoldingRowPair(h) {
   tr.append(tdInv);
 
   addCell(h.totalFunded, formatINR(h.totalFunded), `${formatINR(h.dailyInterest)}/day · ${formatPct(h.interestRate)}`);
-  addCell(h.totalFriction, formatINR(h.totalFriction), `BE ₹${formatPrice(h.breakEvenPrice)} (${formatSignedPct(h.distanceToBePct)})`, h.totalFriction > 0 ? 'text-loss' : '', h.rateTooltip);
+  const tdFric = createEl('td', `col-num ${h.totalFriction > 0 ? 'text-loss' : ''}`.trim());
+  tdFric.dataset.value = String(h.totalFriction);
+  const gapAbs = Math.abs(h.beGapPerShare);
+  const moveAbs = Math.abs(h.moveToBePct);
+  const beSub = createEl('span', 'cell-sub be-sub');
+  beSub.append(`BE ₹${formatPrice(h.breakEvenPrice)}`);
+  const beSep = createEl('span', 'be-sep', ' · ');
+  let beMoveSpan;
+  let beTitle;
+  if (h.ltpSource === 'pending') {
+    beMoveSpan = createEl('span', 'be-move is-flat', 'est.');
+    beTitle = `No live quote yet — Break-Even ₹${formatPrice(h.breakEvenPrice)}`;
+  } else if (moveAbs < 0.005) {
+    beMoveSpan = createEl('span', 'be-move is-flat', 'at BE');
+    beTitle = `At exact break-even (LTP ₹${formatPrice(h.evalLtp)} = BE ₹${formatPrice(h.breakEvenPrice)})`;
+  } else if (h.isClearing) {
+    beMoveSpan = createEl('span', 'be-move is-clearing', `↓ ${formatSignedPct(h.moveToBePct)} cushion`);
+    beTitle = `₹${formatPrice(gapAbs)}/sh cushion (${formatSignedPct(h.moveToBePct)} from LTP ₹${formatPrice(h.evalLtp)} to BE ₹${formatPrice(h.breakEvenPrice)})`;
+  } else {
+    beMoveSpan = createEl('span', 'be-move is-bleeding', `↑ +${inrFormatter.format(moveAbs)}% to BE`);
+    beTitle = `Need +₹${formatPrice(gapAbs)}/sh (+${inrFormatter.format(moveAbs)}% from LTP ₹${formatPrice(h.evalLtp)}) to reach BE ₹${formatPrice(h.breakEvenPrice)}`;
+  }
+  if (h.rateTooltip) beTitle += `\nRate accrual: ${h.rateTooltip}`;
+  beSub.append(beSep, beMoveSpan);
+  tdFric.title = beTitle;
+  tdFric.append(createEl('span', 'cell-primary', formatINR(h.totalFriction)), beSub);
+  tr.append(tdFric);
 
   const netTone = h.isClearing ? 'text-profit' : 'text-loss';
   const roiSub = h.isPledge

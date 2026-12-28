@@ -1247,6 +1247,30 @@ th[aria-sort="descending"] .sort-indicator {
   line-height: 1.25;
 }
 
+.be-sub {
+  color: var(--text-secondary);
+}
+
+.be-sep {
+  color: var(--text-dim);
+}
+
+.be-move {
+  font-weight: 500;
+}
+
+.be-move.is-bleeding {
+  color: color-mix(in srgb, var(--color-bleeding) 82%, var(--text-secondary));
+}
+
+.be-move.is-clearing {
+  color: color-mix(in srgb, var(--color-clearing) 82%, var(--text-secondary));
+}
+
+.be-move.is-flat {
+  color: var(--text-secondary);
+}
+
 .status-badge {
   display: inline-flex;
   align-items: center;
@@ -2645,6 +2669,15 @@ dialog form {
 
   .tranche-table tbody td {
     padding: 14px 5px;
+  }
+
+  .be-sep {
+    display: none;
+  }
+
+  .be-move {
+    display: block;
+    margin-block-start: 1px;
   }
 }
 
