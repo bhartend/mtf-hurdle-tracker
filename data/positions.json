@@ -1,102 +1,105 @@
-[
-  {
-    "symbol": "POWERGRID",
-    "interestRate": 15.49,
-    "manualLtp": 267.80,
-    "tranches": [
-      {
-        "id": "lot-pg-1",
-        "date": "2026-11-18",
-        "qty": 200,
-        "buyPrice": 252.00,
-        "ownMargin": 12600.00,
-        "charges": 165.00
-      },
-      {
-        "id": "lot-pg-2",
-        "date": "2026-12-03",
-        "qty": 150,
-        "buyPrice": 260.50,
-        "ownMargin": 9768.75,
-        "charges": 135.00
-      },
-      {
-        "id": "lot-pg-3",
-        "date": "2026-12-17",
-        "qty": 100,
-        "buyPrice": 269.00,
-        "ownMargin": 6725.00,
-        "charges": 95.00
-      }
-    ]
-  },
-  {
-    "symbol": "CAMS",
-    "interestRate": 15.49,
-    "manualLtp": 720.50,
-    "tranches": [
-      {
-        "id": "lot-cams-1",
-        "date": "2026-11-26",
-        "qty": 80,
-        "buyPrice": 685.00,
-        "ownMargin": 16440.00,
-        "charges": 180.00
-      },
-      {
-        "id": "lot-cams-2",
-        "date": "2026-12-14",
-        "qty": 50,
-        "buyPrice": 710.00,
-        "ownMargin": 10650.00,
-        "charges": 130.00
-      }
-    ]
-  },
-  {
-    "symbol": "RELIANCE",
-    "interestRate": 15.49,
-    "manualLtp": 1228.80,
-    "tranches": [
-      {
-        "id": "lot-rel-1",
-        "date": "2026-11-20",
-        "qty": 40,
-        "buyPrice": 1235.00,
-        "ownMargin": 12350.00,
-        "charges": 160.00
-      },
-      {
-        "id": "lot-rel-2",
-        "date": "2026-12-10",
-        "qty": 30,
-        "buyPrice": 1215.00,
-        "ownMargin": 9112.50,
-        "charges": 125.00
-      }
-    ]
-  },
-  {
-    "symbol": "HDFCBANK",
-    "interestRate": 15.49,
-    "manualLtp": 859.80,
-    "tranches": [
-      {
-        "id": "lot-hdfc-1",
-        "date": "2026-12-02",
-        "qty": 70,
-        "buyPrice": 832.00,
-        "ownMargin": 14560.00,
-        "charges": 155.00
-      },
-      {
-        "id": "lot-hdfc-2",
-        "date": "2026-12-19",
-        "qty": 50,
-        "buyPrice": 848.50,
-        "ownMargin": 10606.25,
-        "charges": 120.00
-      }
-    ]
-  }
-]
+{
+  "platform": "dhan",
+  "positions": [
+    {
+      "symbol": "POWERGRID",
+      "platform": "dhan",
+      "manualLtp": 267.80,
+      "tranches": [
+        {
+          "id": "lot-pg-1",
+          "date": "2026-11-18",
+          "qty": 200,
+          "buyPrice": 252.00,
+          "ownMargin": 12600.00,
+          "charges": 165.00
+        },
+        {
+          "id": "lot-pg-2",
+          "date": "2026-12-03",
+          "qty": 150,
+          "buyPrice": 260.50,
+          "ownMargin": 9768.75,
+          "charges": 135.00
+        },
+        {
+          "id": "lot-pg-3",
+          "date": "2026-12-17",
+          "qty": 100,
+          "buyPrice": 269.00,
+          "ownMargin": 6725.00,
+          "charges": 95.00
+        }
+      ]
+    },
+    {
+      "symbol": "CAMS",
+      "platform": "dhan",
+      "manualLtp": 720.50,
+      "tranches": [
+        {
+          "id": "lot-cams-1",
+          "date": "2026-11-26",
+          "qty": 80,
+          "buyPrice": 685.00,
+          "ownMargin": 16440.00,
+          "charges": 180.00
+        },
+        {
+          "id": "lot-cams-2",
+          "date": "2026-12-14",
+          "qty": 50,
+          "buyPrice": 710.00,
+          "ownMargin": 10650.00,
+          "charges": 130.00
+        }
+      ]
+    },
+    {
+      "symbol": "RELIANCE",
+      "platform": "dhan",
+      "manualLtp": 1228.80,
+      "tranches": [
+        {
+          "id": "lot-rel-1",
+          "date": "2026-11-20",
+          "qty": 40,
+          "buyPrice": 1235.00,
+          "ownMargin": 12350.00,
+          "charges": 160.00
+        },
+        {
+          "id": "lot-rel-2",
+          "date": "2026-12-10",
+          "qty": 30,
+          "buyPrice": 1215.00,
+          "ownMargin": 9112.50,
+          "charges": 125.00
+        }
+      ]
+    },
+    {
+      "symbol": "HDFCBANK",
+      "platform": "dhan",
+      "manualLtp": 859.80,
+      "tranches": [
+        {
+          "id": "lot-hdfc-1",
+          "date": "2026-12-02",
+          "qty": 70,
+          "buyPrice": 832.00,
+          "ownMargin": 14560.00,
+          "charges": 155.00
+        },
+        {
+          "id": "lot-hdfc-2",
+          "date": "2026-12-19",
+          "qty": 50,
+          "buyPrice": 848.50,
+          "ownMargin": 10606.25,
+          "charges": 120.00
+        }
+      ]
+    }
+  ]
+}

@@ -124,7 +124,10 @@
           </article>
 
           <article class="kpi-card">
-            <p class="kpi-label">Total MTF Borrowed</p>
+            <div class="kpi-label-row">
+              <p class="kpi-label">Total MTF Borrowed</p>
+              <span class="kpi-platform-pill mono" id="kpi-platform-badge">Dhan &bull; —</span>
+            </div>
             <p class="kpi-value mono" id="kpi-funded">₹0.00</p>
             <p class="kpi-sub mono" id="kpi-funded-sub">Avg 0.00% p.a. &middot; 0.00x lev.</p>
           </article>
@@ -380,13 +383,22 @@
           <span class="field-hint mono" id="margin-converted-hint">Enter Quantity &amp; Buy Price to see margin % / funded split.</span>
         </div>
 
-        <div class="field">
-          <label for="pos-rate">Holding MTF Rate (% p.a.)</label>
-          <div class="input-with-affix affix-right">
-            <input type="number" id="pos-rate" class="input mono" min="0" max="100" step="0.01" value="15.49" required>
-            <span class="affix mono">%</span>
+        <div class="field field-span-2">
+          <div class="field-label-row">
+            <label for="pos-platform">Broker / Platform</label>
+            <span class="slab-live-badge mono" id="pos-slab-badge">Dhan Auto Slab: —</span>
           </div>
-          <span class="field-hint">Applies across all tranches of this stock.</span>
+          <div class="platform-rate-row">
+            <select id="pos-platform" class="input select-input">
+              <option value="dhan">Dhan (Auto Flat Slab)</option>
+              <option value="custom">Custom / Manual Rate</option>
+            </select>
+            <div class="input-with-affix affix-right" id="pos-rate-wrap" hidden>
+              <input type="number" id="pos-rate" class="input mono" min="0" max="100" step="0.01" placeholder="12.49">
+              <span class="affix mono">%</span>
+            </div>
+          </div>
+          <span class="field-hint mono" id="pos-slab-projection">Dhan flat slab applies across your entire active funded balance.</span>
         </div>
 
         <div class="field">
@@ -395,10 +407,10 @@
           <span class="field-hint">Entry + est. exit STT, stamp, GST, pledge for this lot.</span>
         </div>
 
-        <div class="field field-span-2">
-          <label for="pos-manual-ltp">Manual LTP Override (₹) <span class="label-opt">(Optional fallback)</span></label>
-          <input type="number" id="pos-manual-ltp" class="input mono" min="0.01" step="0.01" placeholder="Uses data/prices.json live LTP if available">
-          <span class="field-hint">Used only when <code>data/prices.json</code> is disabled or does not include this symbol yet.</span>
+        <div class="field">
+          <label for="pos-manual-ltp">Manual LTP Override (₹) <span class="label-opt">(Optional)</span></label>
+          <input type="number" id="pos-manual-ltp" class="input mono" min="0.01" step="0.01" placeholder="Uses live LTP if available">
+          <span class="field-hint">Fallback when live feed is off or symbol missing.</span>
         </div>
       </div>
 
@@ -451,12 +463,12 @@
     </form>
   </dialog>
 
-  <!-- Settings & Repository Data Modal -->
-  <dialog id="settings-dialog" class="modal modal-md" closedby="any" aria-labelledby="settings-dialog-title">
+  <!-- Settings, Broker Rates & Repository Data Modal -->
+  <dialog id="settings-dialog" class="modal modal-lg" closedby="any" aria-labelledby="settings-dialog-title">
     <div class="modal-header">
       <div>
-        <h2 id="settings-dialog-title" class="modal-title">Settings &amp; Portfolio Sync</h2>
-        <p class="modal-sub">Automated NSE prices are read from <code>data/prices.json</code> (updated via GitHub Actions).</p>
+        <h2 id="settings-dialog-title" class="modal-title">Settings, Broker Slabs &amp; Sync</h2>
+        <p class="modal-sub">Automated NSE prices from <code>data/prices.json</code> &middot; Date-stamped MTF slabs from <code>data/rates.json</code>.</p>
       </div>
       <button type="button" class="icon-btn" id="settings-dialog-close" command="close" commandfor="settings-dialog" aria-label="Close settings dialog">
         <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
@@ -466,30 +478,85 @@
     <form id="settings-form" novalidate>
       <div class="form-grid">
         <div class="field">
-          <label for="setting-default-rate">Default MTF Rate (% p.a.)</label>
-          <div class="input-with-affix affix-right">
-            <input type="number" id="setting-default-rate" class="input mono" min="0" max="100" step="0.01" value="15.49">
-            <span class="affix mono">%</span>
-          </div>
-          <span class="field-hint">Pre-filled for new stocks (Dhan MTF default: 15.49%).</span>
+          <label for="setting-platform">Default Broker / Platform</label>
+          <select id="setting-platform" class="input select-input">
+            <option value="dhan">Dhan (Auto Flat Slab)</option>
+            <option value="custom">Custom / Manual Rate</option>
+          </select>
+          <span class="field-hint">Saved to <code>data/positions.json</code> as top-level <code>"platform"</code>.</span>
         </div>
 
-        <div class="field toggles-field">
+        <div class="field">
+          <label for="setting-default-rate">Fallback Custom Rate (% p.a.)</label>
+          <div class="input-with-affix affix-right">
+            <input type="number" id="setting-default-rate" class="input mono" min="0" max="100" step="0.01" value="12.49">
+            <span class="affix mono">%</span>
+          </div>
+          <span class="field-hint">Used only when platform is switched to Custom / Manual.</span>
+        </div>
+
+        <div class="field field-span-2 toggles-field">
           <label class="toggle-row">
             <input type="checkbox" id="setting-use-live" checked>
             <span>Use automated repo prices (<code>data/prices.json</code>) when available</span>
           </label>
-          <span class="field-hint">Uncheck to evaluate all holdings using each stock's Manual LTP override.</span>
         </div>
       </div>
 
       <div id="settings-sync-status" class="sync-status-box mono"></div>
 
+      <!-- Active Broker Slab Table -->
+      <section class="slab-section" aria-label="Active broker MTF interest slabs">
+        <div class="slab-section-head">
+          <div>
+            <h3 class="snippet-title" id="slab-table-title">Dhan Flat-Slab Schedule</h3>
+            <p class="snippet-desc mono" id="slab-table-meta">Effective: — &middot; Last checked: —</p>
+          </div>
+          <span class="slab-active-tag mono" id="slab-history-count">1 schedule</span>
+        </div>
+        <div class="slab-table-wrap">
+          <table class="slab-table mono">
+            <thead>
+              <tr>
+                <th scope="col" class="col-left">Funded Balance Slab (Flat)</th>
+                <th scope="col" class="col-num">Annual %</th>
+                <th scope="col" class="col-num">Daily %</th>
+                <th scope="col" class="col-left">Status</th>
+              </tr>
+            </thead>
+            <tbody id="slab-table-body"></tbody>
+          </table>
+        </div>
+
+        <!-- Expandable History & Manual Override / Add Rate Change -->
+        <details class="rate-override-details" id="rate-override-details">
+          <summary class="rate-override-summary">Override / Add Rate Change</summary>
+          <div class="rate-override-body">
+            <p class="snippet-desc">
+              Log a broker slab revision immediately before the next scheduled GitHub Actions check. Past days keep their earlier effective rates.
+            </p>
+            <div class="override-date-row">
+              <div class="field override-date-field">
+                <label for="override-effective-date">Effective From</label>
+                <input type="date" id="override-effective-date" class="input mono">
+              </div>
+              <div class="override-actions-inline">
+                <button type="button" id="apply-rate-override-btn" class="btn btn-sm btn-primary">Apply Rate Revision</button>
+                <button type="button" id="export-rates-btn" class="btn btn-sm btn-secondary">Export rates.json</button>
+                <button type="button" id="reset-rates-repo-btn" class="btn btn-sm btn-ghost" hidden>Reset Rates</button>
+              </div>
+            </div>
+            <div id="override-slabs-editor" class="override-slabs-editor"></div>
+            <div id="rate-history-list" class="rate-history-list mono"></div>
+          </div>
+        </details>
+      </section>
+
       <!-- Publishing Workflow Note -->
       <section class="data-tools" aria-label="Publish and backup tools">
         <h3 class="snippet-title">Publish &amp; Data Tools</h3>
         <p class="snippet-desc">
-          Local edits save in your browser immediately. To update the public <code>?share=view</code> page, click <strong>Export positions.json</strong> and replace <code>data/positions.json</code> in your GitHub repository (grouped <code>tranches</code> schema).
+          Local edits save in your browser immediately. To update the public <code>?share=view</code> page, click <strong>Export positions.json</strong> and replace <code>data/positions.json</code> in your GitHub repository.
         </p>
         <div class="data-tools-row">
           <button type="button" id="settings-export-btn" class="btn btn-sm btn-secondary">Export positions.json</button>
@@ -501,7 +568,7 @@
 
       <div class="modal-footer">
         <button type="button" class="btn btn-ghost" command="close" commandfor="settings-dialog">Close</button>
-        <button type="button" id="settings-refresh-btn" class="btn btn-secondary">Refresh Prices</button>
+        <button type="button" id="settings-refresh-btn" class="btn btn-secondary">Refresh Data</button>
         <button type="submit" class="btn btn-primary">Save Settings</button>
       </div>
     </form>

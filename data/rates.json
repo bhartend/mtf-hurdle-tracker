@@ -1,0 +1,19 @@
+{
+  "dhan": {
+    "name": "Dhan",
+    "type": "flat_slab",
+    "lastChecked": "2026-12-28 09:08 IST",
+    "history": [
+      {
+        "effectiveFrom": "2026-05-07",
+        "slabs": [
+          { "maxFunded": 500, "annualRate": 0.00, "dailyRate": 0.0000 },
+          { "maxFunded": 500000, "annualRate": 12.49, "dailyRate": 0.0342 },
+          { "maxFunded": 1000000, "annualRate": 13.49, "dailyRate": 0.0369 },
+          { "maxFunded": 2500000, "annualRate": 14.49, "dailyRate": 0.0397 },
+          { "maxFunded": null, "annualRate": 15.49, "dailyRate": 0.0425 }
+        ]
+      }
+    ]
+  }
+}

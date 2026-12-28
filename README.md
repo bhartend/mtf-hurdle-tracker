@@ -1,6 +1,6 @@
 # MTF Hurdle Tracker
 
-A self-updating, single-page Bloomberg-style dark terminal for Indian equity swing traders using **Margin Trading Facility (MTF)** (e.g., Dhan MTF), featuring **Coin by Zerodha-style expandable tranche drawers**, **Newton-Raphson XIRR**, automated NSE price updates via **GitHub Actions + `yfinance`**, and a read-only `?share=view` link.
+A self-updating, single-page Bloomberg-style dark terminal for Indian equity swing traders using **Margin Trading Facility (MTF)**, featuring **Dhan dynamic flat-slab interest history**, **Coin by Zerodha-style expandable tranche drawers**, **Newton-Raphson XIRR**, automated NSE price & broker rate checks via **GitHub Actions**, and a read-only `?share=view` link.
 
 ## Project Structure
 
@@ -8,66 +8,40 @@ A self-updating, single-page Bloomberg-style dark terminal for Indian equity swi
 mtf-hurdle-tracker/
 ├── index.html                        # Terminal UI, 6-KPI bar, accordion table & modals
 ├── styles.css                        # Dark terminal theme + Coin-style expandable drawer
-├── app.js                            # Tranche math, XIRR solver, Owner & ?share=view modes
+├── app.js                            # Day-by-day slab engine, XIRR, Owner & ?share=view modes
 ├── data/
-│   ├── positions.json                # Shared grouped-tranche MTF holdings
-│   └── prices.json                   # Auto-updated NSE LTPs + IST timestamp
+│   ├── positions.json                # Shared portfolio (platform + grouped tranches)
+│   ├── prices.json                   # Auto-updated NSE LTPs + IST timestamp
+│   └── rates.json                    # Date-stamped broker flat-slab rate history
 ├── scripts/
-│   └── fetch_prices.py               # yfinance NSE price updater with retry/fallback
-├── requirements.txt                  # Python dependencies (yfinance, pandas)
+│   ├── fetch_prices.py               # yfinance NSE price updater with retry/fallback
+│   └── fetch_rates.py                # Daily Dhan MTF slab checker (appends history on change)
+├── requirements.txt                  # Python deps (yfinance, pandas, requests, beautifulsoup4)
 ├── .github/
 │   └── workflows/
-│       └── update_prices.yml         # Scheduled NSE market-hours + EOD updater
+│       ├── update_prices.yml         # Scheduled NSE market-hours + EOD price updater
+│       └── update_rates.yml          # Daily Dhan MTF slab checker workflow
 └── README.md                         # Usage, schema & GitHub Pages guide
 ```
 
 ## Key Features
 
-- **Coin-style expandable stock rows**: One aggregated summary row per NSE symbol (total qty, tranche count, weighted avg buy price, live LTP, invested/own margin, funded/daily burn, friction/true break-even, net real P&L, hurdle status badge). Click any row to expand a sleek drawer with:
-  - **Left summary sidebar**: Total Qty, Avg Buy Price, Weighted Avg Days Held, Own Margin, MTF Funded, Cumulative Interest, Brokerage + Taxes, Break-Even, and **Holding XIRR (Annualized Net Return %)** via Newton-Raphson.
-  - **Right Transactions / Tranches table**: Every individual buy lot with Date, Days, Qty, Buy Price, Amount, Own Margin, Int. + Charges, Net P&L (₹ & %), and per-lot Edit/Delete controls (Owner Mode).
-- **6-card top KPI strip**: Total Own Margin, Total MTF Borrowed, Daily Interest Burn, Cumulative Interest, Net Real P&L (₹ & % on margin), and **Portfolio XIRR (Ann.)**.
+- **Dynamic Platform-Based MTF Interest (`data/rates.json`)**:
+  - Defaults to **Dhan (Auto Flat Slab)**, with per-holding/global switch to **Custom / Manual Rate**.
+  - Dhan slabs are applied **flat** across the entire active funded balance (e.g., crossing ₹5,00,000 steps the whole balance from `12.49%` to `13.49%`).
+  - Cumulative interest accrues **day by day across `effectiveFrom` dates** so future broker rate changes never distort past accrued interest.
+  - Settings modal shows the active slab table, `lastChecked` IST timestamp, history log, and a manual **Override / Add Rate Change** editor (+ **Export rates.json**).
+- **Coin-Style Expandable Stock Rows**: Aggregated summary per NSE symbol with smooth drawer displaying a **Holding Summary** sidebar (Qty, Avg Buy, Wtd Avg Days, Own Margin, MTF Funded, Cum. Interest, Charges, Break-Even, **Holding XIRR**) and a **Transactions / Tranches** sub-table (per-lot Days, Int. + Charges with historical rate splits, Net P&L ₹/%, Edit/Delete).
 - **Owner Mode vs Read-Only Share Mode (`?share=view`)**:
-  - Owner Mode (`/`): edits persist locally in `localStorage`; click **Export positions.json** to download the grouped schema ready for `data/positions.json`.
-  - Share Mode (`?share=view`): loads strictly from `data/positions.json` and `data/prices.json`, hides all Edit/Delete/Add/Import/Export/Settings controls, and shows the **LIVE SHARED VIEW** badge + latest IST timestamp.
-- **Backward compatibility**: Older flat position entries (without a `tranches` array) are automatically normalized into single-tranche holdings in memory on load or import.
+  - Owner Mode (`/`): local edits saved in `localStorage`; click **Export positions.json** to publish updates to GitHub.
+  - Share Mode (`?share=view`): strictly reads `data/positions.json`, `data/prices.json`, and `data/rates.json`; hides all mutation controls and displays **LIVE SHARED VIEW**.
 
-## Data Schema (`data/positions.json`)
+## Automated GitHub Actions Workflows
 
-```json
-[
-  {
-    "symbol": "POWERGRID",
-    "interestRate": 15.49,
-    "manualLtp": 267.80,
-    "tranches": [
-      {
-        "id": "lot-pg-1",
-        "date": "2026-11-18",
-        "qty": 200,
-        "buyPrice": 252.00,
-        "ownMargin": 12600.00,
-        "charges": 165.00
-      }
-    ]
-  }
-]
-```
+- **`update_prices.yml`**: Runs `scripts/fetch_prices.py` every 30 min Mon–Fri (**09:15–15:45 IST**) + **16:00 IST** EOD (and manually via `workflow_dispatch`).
+- **`update_rates.yml`**: Runs `scripts/fetch_rates.py` daily at **08:30 IST (`03:00 UTC`)** (and manually via `workflow_dispatch`) to check `https://dhan.co/margin-trading-facility/`. Refreshes `lastChecked` and appends a new `history` entry only if slab rates actually change; leaves `data/rates.json` untouched on parse/network failures.
 
-## Automated NSE Price Updates (GitHub Actions)
-
-`.github/workflows/update_prices.yml` runs `scripts/fetch_prices.py`:
-- **Scheduled (Mon–Fri):** Every 30 minutes from **09:15 IST (`03:45 UTC`)** to **15:45 IST (`10:15 UTC`)**, plus a final EOD run at **16:00 IST (`10:30 UTC`)**.
-- **Manual Trigger:** **Actions → Update NSE Prices → Run workflow**.
-- Preserves previous prices if a ticker fails and only commits `data/prices.json` when values change.
-
-## Live URLs
+## Live Links
 
 - **Owner Mode:** `https://bhartend.github.io/mtf-hurdle-tracker/`
 - **Read-Only Share Link:** `https://bhartend.github.io/mtf-hurdle-tracker/?share=view`
-
-## Run Locally
-
-```bash
-python3 -m http.server 8080
-```

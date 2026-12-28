@@ -1,10 +1,7 @@
 /* ==========================================================================
-   MTF Hurdle Tracker — Grouped Tranches Engine, XIRR & Coin-Style Accordion
+   MTF Hurdle Tracker — Dynamic Platform Flat Slabs, Day-by-Day Interest,
+   Grouped Tranches Accordion & Newton-Raphson XIRR
    Pure vanilla ES6+, zero dependencies.
-   Supports:
-     - New grouped tranches schema + automatic legacy flat-entry conversion
-     - Normal Mode (Owner): ./data/positions.json baseline + localStorage edits
-     - Share Mode (?share=view): read-only view straight from repo JSON files
    ========================================================================== */
 
 'use strict';
@@ -12,17 +9,41 @@
 const STORAGE_KEYS = {
   positions: 'mtf_hurdle_positions_v2',
   settings: 'mtf_hurdle_settings_v2',
+  ratesOverride: 'mtf_hurdle_rates_override_v1',
 };
 
 const DATA_URLS = {
   positions: './data/positions.json',
   prices: './data/prices.json',
+  rates: './data/rates.json',
 };
 
-const DEFAULT_RATE = 15.49;
+const DEFAULT_PLATFORM = 'dhan';
+const DEFAULT_CUSTOM_RATE = 12.49;
+
+const DEFAULT_RATES_FALLBACK = {
+  dhan: {
+    name: 'Dhan',
+    type: 'flat_slab',
+    lastChecked: '2026-12-28 09:08 IST',
+    history: [
+      {
+        effectiveFrom: '2026-05-07',
+        slabs: [
+          { maxFunded: 500, annualRate: 0.00, dailyRate: 0.0000 },
+          { maxFunded: 500000, annualRate: 12.49, dailyRate: 0.0342 },
+          { maxFunded: 1000000, annualRate: 13.49, dailyRate: 0.0369 },
+          { maxFunded: 2500000, annualRate: 14.49, dailyRate: 0.0397 },
+          { maxFunded: null, annualRate: 15.49, dailyRate: 0.0425 },
+        ],
+      },
+    ],
+  },
+};
 
 const DEFAULT_SETTINGS = {
-  defaultRate: DEFAULT_RATE,
+  platform: DEFAULT_PLATFORM,
+  defaultRate: DEFAULT_CUSTOM_RATE,
   useLive: true,
 };
 
@@ -37,6 +58,10 @@ const inrFormatter = new Intl.NumberFormat('en-IN', {
   maximumFractionDigits: 2,
 });
 
+const inrIntFormatter = new Intl.NumberFormat('en-IN', {
+  maximumFractionDigits: 0,
+});
+
 const qtyFormatter = new Intl.NumberFormat('en-IN', {
   maximumFractionDigits: 0,
 });
@@ -49,6 +74,10 @@ function cleanZero(num) {
 
 function round2(num) {
   return Math.round((Number(num) || 0) * 100) / 100;
+}
+
+function round4(num) {
+  return Math.round((Number(num) || 0) * 10000) / 10000;
 }
 
 function formatINR(value) {
@@ -66,13 +95,15 @@ function formatSignedINR(value) {
 }
 
 function formatPrice(value) {
-  const n = cleanZero(Number(value) || 0);
-  return inrFormatter.format(n);
+  return inrFormatter.format(cleanZero(Number(value) || 0));
 }
 
 function formatPct(value) {
-  const n = cleanZero(Number(value) || 0);
-  return `${inrFormatter.format(n)}%`;
+  return `${inrFormatter.format(cleanZero(Number(value) || 0))}%`;
+}
+
+function formatDailyPct(value) {
+  return `${(Number(value) || 0).toFixed(4)}%`;
 }
 
 function formatSignedPct(value) {
@@ -81,6 +112,16 @@ function formatSignedPct(value) {
   if (n > 0) return `+${abs}%`;
   if (n < 0) return `-${abs}%`;
   return `0.00%`;
+}
+
+function formatSlabRange(slab, prevMax) {
+  if (slab.maxFunded === null || slab.maxFunded === undefined) {
+    return `Above ₹${inrIntFormatter.format(prevMax || 0)}`;
+  }
+  if (!prevMax || prevMax <= 0) {
+    return `Up to ₹${inrIntFormatter.format(slab.maxFunded)}`;
+  }
+  return `₹${inrFormatter.format(prevMax + 0.01)} – ₹${inrIntFormatter.format(slab.maxFunded)}`;
 }
 
 function formatXIRR(xirrResult) {
@@ -127,6 +168,15 @@ function getTodayISO() {
   return `${y}-${m}-${d}`;
 }
 
+function addDaysISO(isoDate, deltaDays) {
+  if (typeof Temporal !== 'undefined' && Temporal.PlainDate) {
+    return Temporal.PlainDate.from(isoDate).add({ days: deltaDays }).toString();
+  }
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+}
+
 function isValidISODate(str) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(str || ''))) return false;
   const [y, m, d] = str.split('-').map(Number);
@@ -137,15 +187,11 @@ function isValidISODate(str) {
 function calendarDaysBetween(startISO, endISO) {
   if (!isValidISODate(startISO) || !isValidISODate(endISO)) return 1;
   if (typeof Temporal !== 'undefined' && Temporal.PlainDate) {
-    const start = Temporal.PlainDate.from(startISO);
-    const end = Temporal.PlainDate.from(endISO);
-    return start.until(end, { largestUnit: 'day' }).days;
+    return Temporal.PlainDate.from(startISO).until(Temporal.PlainDate.from(endISO), { largestUnit: 'day' }).days;
   }
   const [sy, sm, sd] = startISO.split('-').map(Number);
   const [ey, em, ed] = endISO.split('-').map(Number);
-  const startMs = Date.UTC(sy, sm - 1, sd);
-  const endMs = Date.UTC(ey, em - 1, ed);
-  return Math.round((endMs - startMs) / 86_400_000);
+  return Math.round((Date.UTC(ey, em - 1, ed) - Date.UTC(sy, sm - 1, sd)) / 86_400_000);
 }
 
 function normalizeSymbol(raw) {
@@ -157,16 +203,119 @@ function normalizeSymbol(raw) {
     .replace(/\s+/g, '');
 }
 
+function normalizePlatform(raw, fallback = DEFAULT_PLATFORM) {
+  const val = String(raw || '').trim().toLowerCase();
+  if (val === 'dhan' || val === 'custom') return val;
+  return fallback === 'custom' ? 'custom' : 'dhan';
+}
+
 function makeLotId() {
   if (crypto?.randomUUID) return `lot-${crypto.randomUUID().slice(0, 8)}`;
   return `lot-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
 /* ==========================================================================
-   Schema Normalization (New grouped tranches + Legacy flat compatibility)
+   Historical Platform Slab Resolution
    ========================================================================== */
 
-function sanitizeTranche(raw, fallbackRate) {
+function cloneRates(rates) {
+  return JSON.parse(JSON.stringify(rates));
+}
+
+function sanitizeRatesData(raw) {
+  if (!raw || typeof raw !== 'object') return cloneRates(DEFAULT_RATES_FALLBACK);
+  const dhanRaw = raw.dhan;
+  if (!dhanRaw || typeof dhanRaw !== 'object' || !Array.isArray(dhanRaw.history) || dhanRaw.history.length === 0) {
+    return cloneRates(DEFAULT_RATES_FALLBACK);
+  }
+
+  const history = [];
+  for (const entry of dhanRaw.history) {
+    if (!entry || !isValidISODate(entry.effectiveFrom) || !Array.isArray(entry.slabs) || entry.slabs.length === 0) {
+      continue;
+    }
+    const slabs = entry.slabs
+      .map((s) => {
+        if (!s || typeof s !== 'object') return null;
+        const annual = Number(s.annualRate);
+        if (!Number.isFinite(annual) || annual < 0 || annual > 100) return null;
+        const daily = Number.isFinite(Number(s.dailyRate)) ? Number(s.dailyRate) : annual / 365;
+        const maxFunded = s.maxFunded === null || s.maxFunded === undefined || s.maxFunded === ''
+          ? null
+          : Number(s.maxFunded);
+        if (maxFunded !== null && (!Number.isFinite(maxFunded) || maxFunded < 0)) return null;
+        return {
+          maxFunded,
+          annualRate: round2(annual),
+          dailyRate: round4(daily),
+        };
+      })
+      .filter(Boolean)
+      .sort((a, b) => {
+        if (a.maxFunded === null) return 1;
+        if (b.maxFunded === null) return -1;
+        return a.maxFunded - b.maxFunded;
+      });
+    if (slabs.length > 0) {
+      history.push({ effectiveFrom: entry.effectiveFrom, slabs });
+    }
+  }
+
+  if (history.length === 0) return cloneRates(DEFAULT_RATES_FALLBACK);
+  history.sort((a, b) => collator.compare(a.effectiveFrom, b.effectiveFrom));
+
+  return {
+    ...raw,
+    dhan: {
+      name: typeof dhanRaw.name === 'string' && dhanRaw.name.trim() ? dhanRaw.name.trim() : 'Dhan',
+      type: 'flat_slab',
+      lastChecked: typeof dhanRaw.lastChecked === 'string' ? dhanRaw.lastChecked : '—',
+      history,
+    },
+  };
+}
+
+function getEffectiveSchedule(ratesData, platformKey, dateISO) {
+  const broker = ratesData?.[platformKey];
+  if (!broker || !Array.isArray(broker.history) || broker.history.length === 0) return null;
+
+  // History is sorted ascending by effectiveFrom
+  let active = broker.history[0];
+  for (const entry of broker.history) {
+    if (entry.effectiveFrom <= dateISO) {
+      active = entry;
+    } else {
+      break;
+    }
+  }
+  return active;
+}
+
+function findFlatSlab(schedule, fundedAmount) {
+  if (!schedule || !Array.isArray(schedule.slabs) || schedule.slabs.length === 0) {
+    return { maxFunded: null, annualRate: DEFAULT_CUSTOM_RATE, dailyRate: round4(DEFAULT_CUSTOM_RATE / 365), index: 0 };
+  }
+  const amt = Math.max(0, Number(fundedAmount) || 0);
+  for (let i = 0; i < schedule.slabs.length; i++) {
+    const slab = schedule.slabs[i];
+    if (slab.maxFunded === null || slab.maxFunded === undefined || amt <= slab.maxFunded) {
+      return { ...slab, index: i };
+    }
+  }
+  const last = schedule.slabs[schedule.slabs.length - 1];
+  return { ...last, index: schedule.slabs.length - 1 };
+}
+
+function getSlabForDate(ratesData, platformKey, dateISO, fundedAmount) {
+  const schedule = getEffectiveSchedule(ratesData, platformKey, dateISO);
+  return { schedule, slab: findFlatSlab(schedule, fundedAmount) };
+}
+
+/* ==========================================================================
+   Schema Normalization (Grouped tranches + top-level platform + Legacy compat)
+   ========================================================================== */
+
+function sanitizeTranche(raw) {
   if (!raw || typeof raw !== 'object') return null;
 
   const todayISO = getTodayISO();
@@ -186,19 +335,29 @@ function sanitizeTranche(raw, fallbackRate) {
   const posVal = qty * buyPrice;
   const clampedMargin = Math.min(ownMargin, posVal);
 
-  return {
+  const out = {
     id: typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : makeLotId(),
     date,
     qty,
     buyPrice: round2(buyPrice),
     ownMargin: round2(clampedMargin),
     charges: round2(charges),
-    // Carry optional legacy rate up to holding level if needed during migration
-    _legacyRate: Number.isFinite(Number(raw.annualRate)) ? Number(raw.annualRate) : fallbackRate,
   };
+
+  if (raw.platform === 'dhan' || raw.platform === 'custom') {
+    out.platform = raw.platform;
+  }
+  if (Number.isFinite(Number(raw.customRate)) && Number(raw.customRate) >= 0) {
+    out.customRate = round2(Number(raw.customRate));
+  }
+  return out;
 }
 
-function normalizeHoldings(rawInput) {
+function normalizePortfolioPayload(rawInput, fallbackPlatform = DEFAULT_PLATFORM) {
+  const platform = (!Array.isArray(rawInput) && rawInput && typeof rawInput === 'object')
+    ? normalizePlatform(rawInput.platform, fallbackPlatform)
+    : fallbackPlatform;
+
   const list = Array.isArray(rawInput)
     ? rawInput
     : (rawInput && Array.isArray(rawInput.positions) ? rawInput.positions : []);
@@ -210,99 +369,104 @@ function normalizeHoldings(rawInput) {
     const symbol = normalizeSymbol(item.symbol);
     if (!symbol) continue;
 
+    const holdingPlatform = (item.platform === 'dhan' || item.platform === 'custom')
+      ? item.platform
+      : platform;
+
     const rawRate = item.interestRate ?? item.annualRate;
-    const interestRate = Number.isFinite(Number(rawRate)) && Number(rawRate) >= 0 && Number(rawRate) <= 100
+    const customRate = Number.isFinite(Number(rawRate)) && Number(rawRate) >= 0 && Number(rawRate) <= 100
       ? round2(Number(rawRate))
-      : DEFAULT_RATE;
+      : DEFAULT_CUSTOM_RATE;
 
     const rawManual = Number(item.manualLtp);
     const manualLtp = Number.isFinite(rawManual) && rawManual > 0 ? round2(rawManual) : null;
 
     const incomingTranches = Array.isArray(item.tranches)
-      ? item.tranches.map((t) => sanitizeTranche(t, interestRate)).filter(Boolean)
-      : [sanitizeTranche(item, interestRate)].filter(Boolean);
+      ? item.tranches.map((t) => sanitizeTranche(t)).filter(Boolean)
+      : [sanitizeTranche(item)].filter(Boolean);
 
     if (incomingTranches.length === 0) continue;
 
-    const cleanTranches = incomingTranches.map(({ _legacyRate, ...rest }) => rest);
-
     if (bySymbol.has(symbol)) {
       const existing = bySymbol.get(symbol);
-      // Merge tranches while avoiding duplicate lot IDs
       const existingIds = new Set(existing.tranches.map((t) => t.id));
-      for (const lot of cleanTranches) {
+      for (const lot of incomingTranches) {
         if (existingIds.has(lot.id)) lot.id = makeLotId();
         existingIds.add(lot.id);
         existing.tranches.push(lot);
       }
-      if (existing.manualLtp === null && manualLtp !== null) {
-        existing.manualLtp = manualLtp;
-      }
+      if (existing.manualLtp === null && manualLtp !== null) existing.manualLtp = manualLtp;
     } else {
       bySymbol.set(symbol, {
         symbol,
-        interestRate,
+        platform: holdingPlatform,
+        interestRate: holdingPlatform === 'custom' ? customRate : null,
         manualLtp,
-        tranches: cleanTranches,
+        tranches: incomingTranches,
       });
     }
   }
 
-  // Sort tranches chronologically inside each holding (oldest first, like Coin)
   const holdings = [...bySymbol.values()];
   for (const h of holdings) {
     h.tranches.sort((a, b) => collator.compare(a.date, b.date) || collator.compare(a.id, b.id));
   }
-  return holdings;
+  return { platform, holdings };
 }
 
-function serializeHoldingsForExport(holdings) {
-  return holdings.map((h) => {
-    const out = {
-      symbol: normalizeSymbol(h.symbol),
-      interestRate: round2(h.interestRate),
-    };
-    if (Number.isFinite(h.manualLtp) && h.manualLtp > 0) {
-      out.manualLtp = round2(h.manualLtp);
-    }
-    out.tranches = h.tranches.map((t) => ({
-      id: t.id,
-      date: t.date,
-      qty: Number(t.qty),
-      buyPrice: round2(t.buyPrice),
-      ownMargin: round2(t.ownMargin),
-      charges: round2(t.charges),
-    }));
-    return out;
-  });
+function serializePortfolioForExport(platform, holdings) {
+  return {
+    platform: normalizePlatform(platform),
+    positions: holdings.map((h) => {
+      const plat = normalizePlatform(h.platform, platform);
+      const out = {
+        symbol: normalizeSymbol(h.symbol),
+        platform: plat,
+      };
+      if (plat === 'custom') {
+        out.interestRate = round2(Number.isFinite(Number(h.interestRate)) ? Number(h.interestRate) : DEFAULT_CUSTOM_RATE);
+      }
+      if (Number.isFinite(h.manualLtp) && h.manualLtp > 0) {
+        out.manualLtp = round2(h.manualLtp);
+      }
+      out.tranches = h.tranches.map((t) => {
+        const lot = {
+          id: t.id,
+          date: t.date,
+          qty: Number(t.qty),
+          buyPrice: round2(t.buyPrice),
+          ownMargin: round2(t.ownMargin),
+          charges: round2(t.charges),
+        };
+        if (t.platform === 'dhan' || t.platform === 'custom') {
+          lot.platform = t.platform;
+          if (t.platform === 'custom' && Number.isFinite(Number(t.customRate))) {
+            lot.customRate = round2(t.customRate);
+          }
+        }
+        return lot;
+      });
+      return out;
+    }),
+  };
 }
 
-function holdingsSignature(holdings) {
-  return JSON.stringify(serializeHoldingsForExport(holdings));
+function portfolioSignature(platform, holdings) {
+  return JSON.stringify(serializePortfolioForExport(platform, holdings));
 }
 
 /* ==========================================================================
    Newton-Raphson XIRR Solver (leveraged MTF own-margin cash flows)
-   Solves: terminalEquity - sum(outflow_i * (1 + r)^(daysHeld_i / 365)) = 0
-   Strictly monotonic for r > -1 when terminalEquity > 0 and all daysHeld >= 1.
    ========================================================================== */
 
 function computeXIRR(trancheFlows, terminalEquity) {
   if (!Array.isArray(trancheFlows) || trancheFlows.length === 0) {
     return { pct: NaN, wipedOut: false };
   }
-
   const totalOutflow = trancheFlows.reduce((acc, f) => acc + f.outflow, 0);
   if (totalOutflow <= 0) return { pct: NaN, wipedOut: false };
-
-  if (terminalEquity <= 0) {
-    return { pct: -100, wipedOut: true };
-  }
-
-  // Exact break-even check
-  if (Math.abs(terminalEquity - totalOutflow) < 1e-6) {
-    return { pct: 0, wipedOut: false };
-  }
+  if (terminalEquity <= 0) return { pct: -100, wipedOut: true };
+  if (Math.abs(terminalEquity - totalOutflow) < 1e-6) return { pct: 0, wipedOut: false };
 
   const weightedYears = trancheFlows.reduce((acc, f) => acc + f.outflow * (f.daysHeld / 365), 0) / totalOutflow;
   if (weightedYears <= 0) return { pct: NaN, wipedOut: false };
@@ -310,12 +474,9 @@ function computeXIRR(trancheFlows, terminalEquity) {
   const fVal = (r) => {
     const base = 1 + r;
     let sum = 0;
-    for (const flow of trancheFlows) {
-      sum += flow.outflow * Math.pow(base, flow.daysHeld / 365);
-    }
+    for (const flow of trancheFlows) sum += flow.outflow * Math.pow(base, flow.daysHeld / 365);
     return terminalEquity - sum;
   };
-
   const fDeriv = (r) => {
     const base = 1 + r;
     let sum = 0;
@@ -326,53 +487,40 @@ function computeXIRR(trancheFlows, terminalEquity) {
     return -sum;
   };
 
-  // Smart initial guess from weighted average holding duration
-  const ratio = terminalEquity / totalOutflow;
-  let guess = Math.pow(ratio, 1 / weightedYears) - 1;
+  let guess = Math.pow(terminalEquity / totalOutflow, 1 / weightedYears) - 1;
   if (!Number.isFinite(guess) || guess <= -0.9999) guess = 0.1;
   guess = Math.min(guess, 100);
 
   let r = guess;
   for (let i = 0; i < 80; i++) {
     const val = fVal(r);
-    if (Number.isFinite(val) && Math.abs(val) < 1e-6) {
-      return { pct: r * 100, wipedOut: false };
-    }
+    if (Number.isFinite(val) && Math.abs(val) < 1e-6) return { pct: r * 100, wipedOut: false };
     const deriv = fDeriv(r);
     if (!Number.isFinite(deriv) || Math.abs(deriv) < 1e-12) break;
-
     const next = r - val / deriv;
     if (!Number.isFinite(next) || next <= -0.999999 || next > 1e9) break;
-    if (Math.abs(next - r) < 1e-8) {
-      return { pct: next * 100, wipedOut: false };
-    }
+    if (Math.abs(next - r) < 1e-8) return { pct: next * 100, wipedOut: false };
     r = next;
   }
 
-  // Safe bisection fallback (guaranteed convergence due to strict monotonicity)
   let low = -0.999999;
   let high = Math.max(1, guess * 2, 10);
-  while (fVal(high) > 0 && high < 1e8) {
-    high *= 2;
-  }
+  while (fVal(high) > 0 && high < 1e8) high *= 2;
   if (fVal(low) <= 0) return { pct: -99.99, wipedOut: false };
   if (fVal(high) > 0) return { pct: high * 100, wipedOut: false };
 
   for (let i = 0; i < 100; i++) {
     const mid = (low + high) / 2;
     const val = fVal(mid);
-    if (Math.abs(val) < 1e-5 || (high - low) < 1e-9) {
-      return { pct: mid * 100, wipedOut: false };
-    }
+    if (Math.abs(val) < 1e-5 || (high - low) < 1e-9) return { pct: mid * 100, wipedOut: false };
     if (val > 0) low = mid;
     else high = mid;
   }
-
   return { pct: ((low + high) / 2) * 100, wipedOut: false };
 }
 
 /* ==========================================================================
-   Core Holding & Portfolio Calculation Engine
+   Day-by-Day Flat-Slab Interest & Portfolio Metrics Engine
    ========================================================================== */
 
 function resolveHoldingLtp(holding, settings, livePrices) {
@@ -383,131 +531,134 @@ function resolveHoldingLtp(holding, settings, livePrices) {
   if (Number.isFinite(holding.manualLtp) && holding.manualLtp > 0) {
     return { ltp: holding.manualLtp, source: 'manual' };
   }
-  // Fallback to latest tranche buyPrice if neither live nor manualLtp is set
   const lastLot = holding.tranches[holding.tranches.length - 1];
   return { ltp: lastLot ? lastLot.buyPrice : 0, source: 'manual' };
 }
 
-function computeHoldingMetrics(holding, todayISO, settings, livePrices) {
-  const symbol = normalizeSymbol(holding.symbol);
-  const interestRate = Math.max(0, Number(holding.interestRate) || 0);
-  const { ltp, source } = resolveHoldingLtp(holding, settings, livePrices);
-
-  let totalQty = 0;
-  let totalInvested = 0;
-  let totalOwnMargin = 0;
-  let totalFunded = 0;
-  let dailyInterest = 0;
-  let cumulativeInterest = 0;
-  let totalCharges = 0;
-  let weightedDaysNum = 0;
-
-  const trancheMetrics = [];
-  const xirrFlows = [];
-
-  for (const t of holding.tranches) {
-    const qty = Math.max(0, Number(t.qty) || 0);
-    const buyPrice = Math.max(0, Number(t.buyPrice) || 0);
-    const positionValue = qty * buyPrice;
-    const ownMargin = Math.min(Math.max(0, Number(t.ownMargin) || 0), positionValue);
-    const fundedAmount = Math.max(0, positionValue - ownMargin);
-    const marginPct = positionValue > 0 ? (ownMargin / positionValue) * 100 : 0;
-
-    const daysHeld = Math.max(1, calendarDaysBetween(t.date, todayISO));
-    const lotDailyInt = fundedAmount * (interestRate / 100 / 365);
-    const lotCumInt = lotDailyInt * daysHeld;
-    const charges = Math.max(0, Number(t.charges) || 0);
-    const lotFriction = lotCumInt + charges;
-
-    const currentValue = qty * ltp;
-    const grossPnl = currentValue - positionValue;
-    const netPnl = grossPnl - lotFriction;
-    const netPnlPct = ownMargin > 0 ? (netPnl / ownMargin) * 100 : 0;
-    const breakEvenPrice = qty > 0 ? (positionValue + lotFriction) / qty : 0;
-
-    totalQty += qty;
-    totalInvested += positionValue;
-    totalOwnMargin += ownMargin;
-    totalFunded += fundedAmount;
-    dailyInterest += lotDailyInt;
-    cumulativeInterest += lotCumInt;
-    totalCharges += charges;
-    weightedDaysNum += daysHeld * positionValue;
-
-    xirrFlows.push({ outflow: ownMargin, daysHeld });
-
-    trancheMetrics.push({
-      id: t.id,
-      date: t.date,
-      daysHeld,
-      qty,
-      buyPrice,
-      positionValue,
-      ownMargin,
-      marginPct,
-      fundedAmount,
-      dailyInterest: lotDailyInt,
-      cumulativeInterest: lotCumInt,
-      charges,
-      totalFriction: lotFriction,
-      currentValue,
-      grossPnl,
-      netPnl,
-      netPnlPct,
-      breakEvenPrice,
-      isClearing: cleanZero(netPnl) > 0,
-    });
+function formatRateBreakdown(rateBuckets) {
+  const parts = [];
+  for (const [rate, days] of rateBuckets.entries()) {
+    parts.push(`${days}d @ ${inrFormatter.format(rate)}%`);
   }
-
-  const totalFriction = cumulativeInterest + totalCharges;
-  const avgBuyPrice = totalQty > 0 ? totalInvested / totalQty : 0;
-  const currentValue = totalQty * ltp;
-  const grossPnl = currentValue - totalInvested;
-  const netRealPnl = grossPnl - totalFriction;
-  const netRoiPct = totalOwnMargin > 0 ? (netRealPnl / totalOwnMargin) * 100 : 0;
-  const marginPct = totalInvested > 0 ? (totalOwnMargin / totalInvested) * 100 : 0;
-  const leverage = totalOwnMargin > 0 ? totalInvested / totalOwnMargin : 0;
-  const breakEvenPrice = totalQty > 0 ? (totalInvested + totalFriction) / totalQty : 0;
-  const distanceToBePct = breakEvenPrice > 0 ? ((ltp - breakEvenPrice) / breakEvenPrice) * 100 : 0;
-  const weightedAvgDays = totalInvested > 0 ? weightedDaysNum / totalInvested : 0;
-  const isClearing = cleanZero(netRealPnl) > 0;
-  const xirr = computeXIRR(xirrFlows, totalOwnMargin + netRealPnl);
-
-  return {
-    symbol,
-    interestRate,
-    manualLtp: holding.manualLtp,
-    ltp,
-    ltpSource: source,
-    trancheCount: trancheMetrics.length,
-    tranches: trancheMetrics,
-    xirrFlows,
-    totalQty,
-    avgBuyPrice,
-    totalInvested,
-    totalOwnMargin,
-    marginPct,
-    totalFunded,
-    leverage,
-    weightedAvgDays,
-    dailyInterest,
-    cumulativeInterest,
-    totalCharges,
-    totalFriction,
-    currentValue,
-    grossPnl,
-    netRealPnl,
-    netRoiPct,
-    breakEvenPrice,
-    distanceToBePct,
-    isClearing,
-    statusLabel: isClearing ? 'CLEARING HURDLE' : 'BLEEDING INTEREST',
-    statusSortKey: isClearing ? 'CLEARING' : 'BLEEDING',
-    xirr,
-  };
+  return parts.join(' · ');
 }
 
-function computePortfolioSummary(holdingMetrics) {
+function computePortfolioMetrics(holdings, todayISO, settings, livePrices, ratesData) {
+  const globalPlatform = normalizePlatform(settings.platform);
+  const fallbackCustomRate = Number.isFinite(Number(settings.defaultRate)) ? Number(settings.defaultRate) : DEFAULT_CUSTOM_RATE;
+
+  // Step 1: Collect every tranche and find earliest active Dhan accrual date
+  const allTrancheCtx = [];
+  let earliestDhanDate = null;
+  let currentDhanFunded = 0;
+  let customFundedTotal = 0;
+
+  for (const h of holdings) {
+    const holdingPlatform = normalizePlatform(h.platform, globalPlatform);
+    const holdingCustomRate = Number.isFinite(Number(h.interestRate)) ? Number(h.interestRate) : fallbackCustomRate;
+    const { ltp, source } = resolveHoldingLtp(h, settings, livePrices);
+
+    const lotContexts = [];
+    for (const t of h.tranches) {
+      const qty = Math.max(0, Number(t.qty) || 0);
+      const buyPrice = Math.max(0, Number(t.buyPrice) || 0);
+      const positionValue = qty * buyPrice;
+      const ownMargin = Math.min(Math.max(0, Number(t.ownMargin) || 0), positionValue);
+      const fundedAmount = Math.max(0, positionValue - ownMargin);
+      const daysHeld = Math.max(1, calendarDaysBetween(t.date, todayISO));
+      const startAccrualDate = t.date < todayISO ? t.date : todayISO;
+      const endAccrualDate = addDaysISO(startAccrualDate, daysHeld - 1); // inclusive
+      const lotPlatform = normalizePlatform(t.platform, holdingPlatform);
+      const lotCustomRate = Number.isFinite(Number(t.customRate)) ? Number(t.customRate) : holdingCustomRate;
+
+      if (lotPlatform === 'dhan') {
+        currentDhanFunded += fundedAmount;
+        if (!earliestDhanDate || startAccrualDate < earliestDhanDate) {
+          earliestDhanDate = startAccrualDate;
+        }
+      } else {
+        customFundedTotal += fundedAmount;
+      }
+
+      const lotCtx = {
+        raw: t,
+        symbol: normalizeSymbol(h.symbol),
+        qty,
+        buyPrice,
+        positionValue,
+        ownMargin,
+        fundedAmount,
+        marginPct: positionValue > 0 ? (ownMargin / positionValue) * 100 : 0,
+        daysHeld,
+        startAccrualDate,
+        endAccrualDate,
+        charges: Math.max(0, Number(t.charges) || 0),
+        platform: lotPlatform,
+        customRate: lotCustomRate,
+        cumulativeInterest: 0,
+        dailyInterest: 0,
+        currentAnnualRate: 0,
+        currentDailyRate: 0,
+        rateBuckets: new Map(), // annualRate -> day count
+      };
+      lotContexts.push(lotCtx);
+      allTrancheCtx.push(lotCtx);
+    }
+
+    h._ctx = { holdingPlatform, holdingCustomRate, ltp, source, lotContexts };
+  }
+
+  // Step 2: Determine today's active Dhan flat slab (across ALL active Dhan funded balance)
+  const { schedule: todayDhanSchedule, slab: todayDhanSlab } = getSlabForDate(
+    ratesData,
+    'dhan',
+    todayISO,
+    currentDhanFunded
+  );
+
+  // Step 3: Day-by-day accrual across effective dates in rates.json for all Dhan tranches
+  const dhanLots = allTrancheCtx.filter((lc) => lc.platform === 'dhan');
+  if (earliestDhanDate && dhanLots.length > 0) {
+    let cursor = earliestDhanDate;
+    const maxDate = dhanLots.reduce((m, lc) => (lc.endAccrualDate > m ? lc.endAccrualDate : m), earliestDhanDate);
+    while (cursor <= maxDate) {
+      let dayDhanFunded = 0;
+      const activeLots = [];
+      for (const lc of dhanLots) {
+        if (lc.startAccrualDate <= cursor && cursor <= lc.endAccrualDate) {
+          dayDhanFunded += lc.fundedAmount;
+          activeLots.push(lc);
+        }
+      }
+      if (activeLots.length > 0) {
+        const { slab } = getSlabForDate(ratesData, 'dhan', cursor, dayDhanFunded);
+        const dayRate = slab.annualRate;
+        for (const lc of activeLots) {
+          lc.cumulativeInterest += lc.fundedAmount * (dayRate / 100 / 365);
+          lc.rateBuckets.set(dayRate, (lc.rateBuckets.get(dayRate) || 0) + 1);
+        }
+      }
+      cursor = addDaysISO(cursor, 1);
+    }
+  }
+
+  // Assign current daily burn + Custom-rate fixed accrual
+  for (const lc of allTrancheCtx) {
+    if (lc.platform === 'dhan') {
+      lc.currentAnnualRate = todayDhanSlab.annualRate;
+      lc.currentDailyRate = todayDhanSlab.dailyRate;
+      lc.dailyInterest = lc.fundedAmount * (todayDhanSlab.annualRate / 100 / 365);
+    } else {
+      lc.currentAnnualRate = lc.customRate;
+      lc.currentDailyRate = round4(lc.customRate / 365);
+      lc.dailyInterest = lc.fundedAmount * (lc.customRate / 100 / 365);
+      lc.cumulativeInterest = lc.dailyInterest * lc.daysHeld;
+      lc.rateBuckets.set(lc.customRate, lc.daysHeld);
+    }
+  }
+
+  // Step 4: Build per-holding & portfolio summaries
+  const holdingMetrics = [];
   let totalTranches = 0;
   let ownMargin = 0;
   let funded = 0;
@@ -524,26 +675,147 @@ function computePortfolioSummary(holdingMetrics) {
   let bleedingCount = 0;
   const allFlows = [];
 
-  for (const h of holdingMetrics) {
-    totalTranches += h.trancheCount;
-    ownMargin += h.totalOwnMargin;
-    funded += h.totalFunded;
-    invested += h.totalInvested;
-    dailyBurn += h.dailyInterest;
-    cumInterest += h.cumulativeInterest;
-    totalCharges += h.totalCharges;
-    totalFriction += h.totalFriction;
-    grossPnl += h.grossPnl;
-    netPnl += h.netRealPnl;
-    weightedRateNum += h.totalFunded * h.interestRate;
-    weightedDaysNum += h.weightedAvgDays * h.totalInvested;
-    allFlows.push(...h.xirrFlows);
-    if (h.isClearing) clearingCount++;
+  for (const h of holdings) {
+    const { holdingPlatform, holdingCustomRate, ltp, source, lotContexts } = h._ctx;
+    delete h._ctx;
+
+    let hQty = 0;
+    let hInvested = 0;
+    let hOwnMargin = 0;
+    let hFunded = 0;
+    let hDailyInt = 0;
+    let hCumInt = 0;
+    let hCharges = 0;
+    let hWeightedDays = 0;
+    const hFlows = [];
+    const hRateBuckets = new Map();
+    const trancheMetrics = [];
+
+    for (const lc of lotContexts) {
+      const totalFrictionLot = lc.cumulativeInterest + lc.charges;
+      const currentValueLot = lc.qty * ltp;
+      const grossPnlLot = currentValueLot - lc.positionValue;
+      const netPnlLot = grossPnlLot - totalFrictionLot;
+      const netPnlPctLot = lc.ownMargin > 0 ? (netPnlLot / lc.ownMargin) * 100 : 0;
+      const beLot = lc.qty > 0 ? (lc.positionValue + totalFrictionLot) / lc.qty : 0;
+
+      hQty += lc.qty;
+      hInvested += lc.positionValue;
+      hOwnMargin += lc.ownMargin;
+      hFunded += lc.fundedAmount;
+      hDailyInt += lc.dailyInterest;
+      hCumInt += lc.cumulativeInterest;
+      hCharges += lc.charges;
+      hWeightedDays += lc.daysHeld * lc.positionValue;
+      hFlows.push({ outflow: lc.ownMargin, daysHeld: lc.daysHeld });
+
+      for (const [r, d] of lc.rateBuckets.entries()) {
+        hRateBuckets.set(r, (hRateBuckets.get(r) || 0) + d);
+      }
+
+      trancheMetrics.push({
+        id: lc.raw.id,
+        date: lc.raw.date,
+        daysHeld: lc.daysHeld,
+        qty: lc.qty,
+        buyPrice: lc.buyPrice,
+        positionValue: lc.positionValue,
+        ownMargin: lc.ownMargin,
+        marginPct: lc.marginPct,
+        fundedAmount: lc.fundedAmount,
+        platform: lc.platform,
+        currentAnnualRate: lc.currentAnnualRate,
+        currentDailyRate: lc.currentDailyRate,
+        dailyInterest: lc.dailyInterest,
+        cumulativeInterest: lc.cumulativeInterest,
+        charges: lc.charges,
+        totalFriction: totalFrictionLot,
+        currentValue: currentValueLot,
+        grossPnl: grossPnlLot,
+        netPnl: netPnlLot,
+        netPnlPct: netPnlPctLot,
+        breakEvenPrice: beLot,
+        isClearing: cleanZero(netPnlLot) > 0,
+        rateSplitText: lc.rateBuckets.size > 1 ? formatRateBreakdown(lc.rateBuckets) : '',
+        rateTooltip: formatRateBreakdown(lc.rateBuckets),
+      });
+    }
+
+    const hFriction = hCumInt + hCharges;
+    const hAvgBuy = hQty > 0 ? hInvested / hQty : 0;
+    const hCurVal = hQty * ltp;
+    const hGross = hCurVal - hInvested;
+    const hNet = hGross - hFriction;
+    const hRoi = hOwnMargin > 0 ? (hNet / hOwnMargin) * 100 : 0;
+    const hMarginPct = hInvested > 0 ? (hOwnMargin / hInvested) * 100 : 0;
+    const hLev = hOwnMargin > 0 ? hInvested / hOwnMargin : 0;
+    const hBe = hQty > 0 ? (hInvested + hFriction) / hQty : 0;
+    const hDistBe = hBe > 0 ? ((ltp - hBe) / hBe) * 100 : 0;
+    const hWtdDays = hInvested > 0 ? hWeightedDays / hInvested : 0;
+    const hClearing = cleanZero(hNet) > 0;
+    const hXirr = computeXIRR(hFlows, hOwnMargin + hNet);
+
+    const appliedRate = holdingPlatform === 'dhan' ? todayDhanSlab.annualRate : holdingCustomRate;
+    const appliedDailyRate = holdingPlatform === 'dhan' ? todayDhanSlab.dailyRate : round4(holdingCustomRate / 365);
+
+    const metric = {
+      symbol: normalizeSymbol(h.symbol),
+      platform: holdingPlatform,
+      interestRate: appliedRate,
+      dailyRate: appliedDailyRate,
+      customRate: holdingCustomRate,
+      manualLtp: h.manualLtp,
+      ltp,
+      ltpSource: source,
+      trancheCount: trancheMetrics.length,
+      tranches: trancheMetrics,
+      xirrFlows: hFlows,
+      totalQty: hQty,
+      avgBuyPrice: hAvgBuy,
+      totalInvested: hInvested,
+      totalOwnMargin: hOwnMargin,
+      marginPct: hMarginPct,
+      totalFunded: hFunded,
+      leverage: hLev,
+      weightedAvgDays: hWtdDays,
+      dailyInterest: hDailyInt,
+      cumulativeInterest: hCumInt,
+      totalCharges: hCharges,
+      totalFriction: hFriction,
+      currentValue: hCurVal,
+      grossPnl: hGross,
+      netRealPnl: hNet,
+      netRoiPct: hRoi,
+      breakEvenPrice: hBe,
+      distanceToBePct: hDistBe,
+      isClearing: hClearing,
+      statusLabel: hClearing ? 'CLEARING HURDLE' : 'BLEEDING INTEREST',
+      statusSortKey: hClearing ? 'CLEARING' : 'BLEEDING',
+      xirr: hXirr,
+      hasRateSplit: hRateBuckets.size > 1,
+      rateTooltip: formatRateBreakdown(hRateBuckets),
+    };
+    holdingMetrics.push(metric);
+
+    totalTranches += trancheMetrics.length;
+    ownMargin += hOwnMargin;
+    funded += hFunded;
+    invested += hInvested;
+    dailyBurn += hDailyInt;
+    cumInterest += hCumInt;
+    totalCharges += hCharges;
+    totalFriction += hFriction;
+    grossPnl += hGross;
+    netPnl += hNet;
+    weightedRateNum += hFunded * appliedRate;
+    weightedDaysNum += hWtdDays * hInvested;
+    allFlows.push(...hFlows);
+    if (hClearing) clearingCount++;
     else bleedingCount++;
   }
 
   const netRoiPct = ownMargin > 0 ? (netPnl / ownMargin) * 100 : 0;
-  const avgRate = funded > 0 ? weightedRateNum / funded : 0;
+  const avgRate = funded > 0 ? weightedRateNum / funded : todayDhanSlab.annualRate;
   const ownSharePct = invested > 0 ? (ownMargin / invested) * 100 : 0;
   const fundedSharePct = invested > 0 ? (funded / invested) * 100 : 0;
   const leverage = ownMargin > 0 ? invested / ownMargin : 0;
@@ -551,26 +823,34 @@ function computePortfolioSummary(holdingMetrics) {
   const xirr = computeXIRR(allFlows, ownMargin + netPnl);
 
   return {
-    stockCount: holdingMetrics.length,
-    totalTranches,
-    ownMargin,
-    funded,
-    invested,
-    dailyBurn,
-    cumInterest,
-    totalCharges,
-    totalFriction,
-    grossPnl,
-    netPnl,
-    netRoiPct,
-    avgRate,
-    ownSharePct,
-    fundedSharePct,
-    leverage,
-    weightedAvgDays,
-    clearingCount,
-    bleedingCount,
-    xirr,
+    holdings: holdingMetrics,
+    summary: {
+      stockCount: holdingMetrics.length,
+      totalTranches,
+      ownMargin,
+      funded,
+      currentDhanFunded,
+      customFundedTotal,
+      invested,
+      dailyBurn,
+      cumInterest,
+      totalCharges,
+      totalFriction,
+      grossPnl,
+      netPnl,
+      netRoiPct,
+      avgRate,
+      ownSharePct,
+      fundedSharePct,
+      leverage,
+      weightedAvgDays,
+      clearingCount,
+      bleedingCount,
+      xirr,
+      todayDhanSchedule,
+      todayDhanSlab,
+      globalPlatform,
+    },
   };
 }
 
@@ -581,8 +861,7 @@ function computePortfolioSummary(holdingMetrics) {
 function safeReadJSON(key, fallback) {
   try {
     const raw = localStorage.getItem(key);
-    if (raw === null) return fallback;
-    return JSON.parse(raw);
+    return raw === null ? fallback : JSON.parse(raw);
   } catch {
     return fallback;
   }
@@ -601,7 +880,8 @@ function sanitizeSettings(raw) {
   if (!raw || typeof raw !== 'object') return { ...DEFAULT_SETTINGS };
   const rate = Number(raw.defaultRate);
   return {
-    defaultRate: Number.isFinite(rate) && rate >= 0 && rate <= 100 ? round2(rate) : DEFAULT_RATE,
+    platform: normalizePlatform(raw.platform, DEFAULT_PLATFORM),
+    defaultRate: Number.isFinite(rate) && rate >= 0 && rate <= 100 ? round2(rate) : DEFAULT_CUSTOM_RATE,
     useLive: typeof raw.useLive === 'boolean' ? raw.useLive : true,
   };
 }
@@ -612,9 +892,7 @@ function parsePriceMap(rawPrices) {
   for (const [key, val] of Object.entries(rawPrices)) {
     const sym = normalizeSymbol(key);
     const num = Number(val);
-    if (sym && Number.isFinite(num) && num > 0) {
-      out[sym] = round2(num);
-    }
+    if (sym && Number.isFinite(num) && num > 0) out[sym] = round2(num);
   }
   return out;
 }
@@ -628,11 +906,17 @@ const state = {
   isShareMode,
   holdings: [],
   repoHoldings: [],
+  repoPlatform: DEFAULT_PLATFORM,
   repoLoaded: false,
+  ratesData: cloneRates(DEFAULT_RATES_FALLBACK),
+  repoRatesData: cloneRates(DEFAULT_RATES_FALLBACK),
+  ratesHasOverride: false,
+  ratesMeta: { lastChecked: DEFAULT_RATES_FALLBACK.dhan.lastChecked, error: null },
   expandedSymbols: new Set(),
   settings: { ...DEFAULT_SETTINGS },
   livePrices: {},
   priceMeta: { lastUpdated: null, count: 0, error: null },
+  lastSummary: null,
   filterStatus: 'all',
   searchQuery: '',
   sort: { colIndex: 0, type: 'text', direction: 'ascending' },
@@ -642,7 +926,7 @@ const state = {
 
 function persistHoldings() {
   if (state.isShareMode) return;
-  safeWriteJSON(STORAGE_KEYS.positions, serializeHoldingsForExport(state.holdings));
+  safeWriteJSON(STORAGE_KEYS.positions, serializePortfolioForExport(state.settings.platform, state.holdings));
 }
 
 function persistSettings() {
@@ -652,7 +936,27 @@ function persistSettings() {
 
 function hasLocalOverrides() {
   if (state.isShareMode || !state.repoLoaded) return false;
-  return holdingsSignature(state.holdings) !== holdingsSignature(state.repoHoldings);
+  return portfolioSignature(state.settings.platform, state.holdings) !== portfolioSignature(state.repoPlatform, state.repoHoldings);
+}
+
+function getCurrentDhanFunded({ excludeSymbol = null, excludeLotId = null } = {}) {
+  const globalPlat = normalizePlatform(state.settings.platform);
+  let total = 0;
+  for (const h of state.holdings) {
+    const hPlat = normalizePlatform(h.platform, globalPlat);
+    for (const t of h.tranches) {
+      if (excludeSymbol && excludeLotId && h.symbol === excludeSymbol && t.id === excludeLotId) {
+        continue;
+      }
+      const lPlat = normalizePlatform(t.platform, hPlat);
+      if (lPlat === 'dhan') {
+        const posVal = (Number(t.qty) || 0) * (Number(t.buyPrice) || 0);
+        const margin = Math.min(Math.max(0, Number(t.ownMargin) || 0), posVal);
+        total += Math.max(0, posVal - margin);
+      }
+    }
+  }
+  return total;
 }
 
 /* ==========================================================================
@@ -681,6 +985,7 @@ const dom = {
   // KPIs
   kpiOwnMargin: document.getElementById('kpi-own-margin'),
   kpiOwnMarginSub: document.getElementById('kpi-own-margin-sub'),
+  kpiPlatformBadge: document.getElementById('kpi-platform-badge'),
   kpiFunded: document.getElementById('kpi-funded'),
   kpiFundedSub: document.getElementById('kpi-funded-sub'),
   kpiDailyBurn: document.getElementById('kpi-daily-burn'),
@@ -747,7 +1052,11 @@ const dom = {
   marginModePct: document.getElementById('margin-mode-pct'),
   marginAffix: document.getElementById('margin-affix'),
   marginConvertedHint: document.getElementById('margin-converted-hint'),
+  posPlatform: document.getElementById('pos-platform'),
+  posRateWrap: document.getElementById('pos-rate-wrap'),
   posRate: document.getElementById('pos-rate'),
+  posSlabBadge: document.getElementById('pos-slab-badge'),
+  posSlabProjection: document.getElementById('pos-slab-projection'),
   posCharges: document.getElementById('pos-charges'),
   posManualLtp: document.getElementById('pos-manual-ltp'),
   posFormError: document.getElementById('pos-form-error'),
@@ -767,9 +1076,20 @@ const dom = {
   // Settings Dialog
   settingsDialog: document.getElementById('settings-dialog'),
   settingsForm: document.getElementById('settings-form'),
+  settingPlatform: document.getElementById('setting-platform'),
   settingDefaultRate: document.getElementById('setting-default-rate'),
   settingUseLive: document.getElementById('setting-use-live'),
   settingsSyncStatus: document.getElementById('settings-sync-status'),
+  slabTableTitle: document.getElementById('slab-table-title'),
+  slabTableMeta: document.getElementById('slab-table-meta'),
+  slabHistoryCount: document.getElementById('slab-history-count'),
+  slabTableBody: document.getElementById('slab-table-body'),
+  overrideEffectiveDate: document.getElementById('override-effective-date'),
+  overrideSlabsEditor: document.getElementById('override-slabs-editor'),
+  applyRateOverrideBtn: document.getElementById('apply-rate-override-btn'),
+  exportRatesBtn: document.getElementById('export-rates-btn'),
+  resetRatesRepoBtn: document.getElementById('reset-rates-repo-btn'),
+  rateHistoryList: document.getElementById('rate-history-list'),
   settingsRefreshBtn: document.getElementById('settings-refresh-btn'),
   settingsExportBtn: document.getElementById('settings-export-btn'),
   settingsImportBtn: document.getElementById('settings-import-btn'),
@@ -808,14 +1128,12 @@ function updateSharePopover() {
 }
 
 /* ==========================================================================
-   Fetch Shared Repo Files
+   Fetch Repo JSON Files (positions.json, prices.json, rates.json)
    ========================================================================== */
 
 async function fetchRepoJSON(basePath) {
   const res = await fetch(`${basePath}?t=${Date.now()}`, { cache: 'no-store' });
-  if (!res.ok) {
-    throw new Error(`Failed to fetch ${basePath} (HTTP ${res.status})`);
-  }
+  if (!res.ok) throw new Error(`Failed to fetch ${basePath} (HTTP ${res.status})`);
   return res.json();
 }
 
@@ -825,19 +1143,23 @@ async function loadRepoData({ isInitial = false, notify = false } = {}) {
 
   let positionsError = null;
   let pricesError = null;
+  let ratesError = null;
 
-  const [posResult, priceResult] = await Promise.allSettled([
+  const [posResult, priceResult, rateResult] = await Promise.allSettled([
     fetchRepoJSON(DATA_URLS.positions),
     fetchRepoJSON(DATA_URLS.prices),
+    fetchRepoJSON(DATA_URLS.rates),
   ]);
 
   if (posResult.status === 'fulfilled') {
     const raw = posResult.value;
     if (Array.isArray(raw) || Array.isArray(raw?.positions)) {
-      state.repoHoldings = normalizeHoldings(raw);
+      const normalized = normalizePortfolioPayload(raw, DEFAULT_PLATFORM);
+      state.repoPlatform = normalized.platform;
+      state.repoHoldings = normalized.holdings;
       state.repoLoaded = true;
     } else {
-      positionsError = 'data/positions.json must be a JSON array.';
+      positionsError = 'data/positions.json invalid format.';
     }
   } else {
     positionsError = posResult.reason?.message || 'Could not load data/positions.json.';
@@ -849,52 +1171,91 @@ async function loadRepoData({ isInitial = false, notify = false } = {}) {
       const prices = parsePriceMap(raw.prices);
       state.livePrices = prices;
       state.priceMeta = {
-        lastUpdated: typeof raw.lastUpdated === 'string' && raw.lastUpdated.trim()
-          ? raw.lastUpdated.trim()
-          : null,
+        lastUpdated: typeof raw.lastUpdated === 'string' && raw.lastUpdated.trim() ? raw.lastUpdated.trim() : null,
         count: Object.keys(prices).length,
         error: null,
       };
     } else {
-      pricesError = 'data/prices.json returned unexpected format.';
+      pricesError = 'data/prices.json invalid format.';
     }
   } else {
     pricesError = priceResult.reason?.message || 'Could not load data/prices.json.';
     state.priceMeta.error = pricesError;
   }
 
+  if (rateResult.status === 'fulfilled') {
+    state.repoRatesData = sanitizeRatesData(rateResult.value);
+    state.ratesMeta = { lastChecked: state.repoRatesData.dhan.lastChecked, error: null };
+  } else {
+    ratesError = rateResult.reason?.message || 'Could not load data/rates.json.';
+    state.ratesMeta.error = ratesError;
+  }
+
+  // Apply rates (Share Mode always uses repo rates.json strictly)
   if (state.isShareMode) {
+    state.ratesData = cloneRates(state.repoRatesData);
+    state.ratesHasOverride = false;
+  } else {
+    const savedOverride = safeReadJSON(STORAGE_KEYS.ratesOverride, null);
+    if (savedOverride) {
+      state.ratesData = sanitizeRatesData(savedOverride);
+      state.ratesHasOverride = true;
+    } else {
+      state.ratesData = cloneRates(state.repoRatesData);
+      state.ratesHasOverride = false;
+    }
+  }
+
+  if (state.isShareMode) {
+    state.settings = { ...DEFAULT_SETTINGS, platform: state.repoPlatform, useLive: true };
     if (!positionsError) {
-      state.holdings = normalizeHoldings(serializeHoldingsForExport(state.repoHoldings));
+      state.holdings = normalizePortfolioPayload(
+        serializePortfolioForExport(state.repoPlatform, state.repoHoldings),
+        state.repoPlatform
+      ).holdings;
     }
   } else if (isInitial) {
     const rawLocal = localStorage.getItem(STORAGE_KEYS.positions);
     if (rawLocal === null) {
-      state.holdings = normalizeHoldings(serializeHoldingsForExport(state.repoHoldings));
+      state.settings.platform = state.repoPlatform;
+      state.holdings = normalizePortfolioPayload(
+        serializePortfolioForExport(state.repoPlatform, state.repoHoldings),
+        state.repoPlatform
+      ).holdings;
     } else {
       try {
-        state.holdings = normalizeHoldings(JSON.parse(rawLocal));
+        const parsed = JSON.parse(rawLocal);
+        const normalized = normalizePortfolioPayload(parsed, state.settings.platform);
+        state.holdings = normalized.holdings;
       } catch {
-        state.holdings = normalizeHoldings(serializeHoldingsForExport(state.repoHoldings));
+        state.holdings = normalizePortfolioPayload(
+          serializePortfolioForExport(state.repoPlatform, state.repoHoldings),
+          state.repoPlatform
+        ).holdings;
       }
     }
   } else if (!hasLocalOverrides() && !positionsError) {
-    state.holdings = normalizeHoldings(serializeHoldingsForExport(state.repoHoldings));
+    state.settings.platform = state.repoPlatform;
+    state.holdings = normalizePortfolioPayload(
+      serializePortfolioForExport(state.repoPlatform, state.repoHoldings),
+      state.repoPlatform
+    ).holdings;
   }
 
   state.refreshing = false;
   updateSharePopover();
   renderAll();
+  if (dom.settingsDialog.open) renderSettingsSlabSection();
   renderSettingsSyncStatus();
 
   if (notify) {
-    if (pricesError || positionsError) {
-      showSyncBanner(`Feed refresh warning — ${[pricesError, positionsError].filter(Boolean).join(' · ')}`, 'error');
-      showToast('Could not refresh repo JSON files.', 'loss');
+    if (pricesError || positionsError || ratesError) {
+      showSyncBanner(`Feed warning — ${[pricesError, positionsError, ratesError].filter(Boolean).join(' · ')}`, 'error');
+      showToast('Some repo JSON files could not be refreshed.', 'loss');
     } else {
       const stamp = state.priceMeta.lastUpdated ? ` (${state.priceMeta.lastUpdated})` : '';
-      showSyncBanner(`Loaded ${state.priceMeta.count} NSE quote(s) from data/prices.json${stamp}.`, 'success');
-      showToast('Prices refreshed from repo feed.', 'profit');
+      showSyncBanner(`Refreshed ${state.priceMeta.count} quote(s) and broker slab schedule${stamp}.`, 'success');
+      showToast('Prices & rates refreshed.', 'profit');
     }
   } else if (isInitial && state.isShareMode && positionsError) {
     showSyncBanner(`Unable to load shared portfolio: ${positionsError}`, 'error');
@@ -902,7 +1263,7 @@ async function loadRepoData({ isInitial = false, notify = false } = {}) {
 }
 
 /* ==========================================================================
-   Rendering Helpers
+   Rendering
    ========================================================================== */
 
 function createEl(tag, className, text) {
@@ -954,16 +1315,31 @@ function renderHeaderMeta() {
 
 function renderSummary(s) {
   dom.kpiOwnMargin.textContent = formatINR(s.ownMargin);
-  const stockWord = s.stockCount === 1 ? 'stock' : 'stocks';
-  const lotWord = s.totalTranches === 1 ? 'tranche' : 'tranches';
-  dom.kpiOwnMarginSub.textContent = `${s.stockCount} ${stockWord} · ${s.totalTranches} ${lotWord}`;
+  dom.kpiOwnMarginSub.textContent = `${s.stockCount} ${s.stockCount === 1 ? 'stock' : 'stocks'} · ${s.totalTranches} ${s.totalTranches === 1 ? 'tranche' : 'tranches'}`;
+
+  // Active platform & flat-slab indicator pill
+  if (s.currentDhanFunded > 0 || s.globalPlatform === 'dhan') {
+    const label = s.customFundedTotal > 0
+      ? `Dhan • ${formatPct(s.todayDhanSlab.annualRate)} + Custom`
+      : `Dhan • ${formatPct(s.todayDhanSlab.annualRate)} Flat Slab`;
+    dom.kpiPlatformBadge.textContent = label;
+    dom.kpiPlatformBadge.dataset.tone = s.todayDhanSlab.annualRate > 12.49 ? 'warn' : 'ok';
+    dom.kpiPlatformBadge.title = `Active Dhan funded balance: ${formatINR(s.currentDhanFunded)} · Effective from ${s.todayDhanSchedule?.effectiveFrom || '—'}`;
+  } else {
+    dom.kpiPlatformBadge.textContent = 'Custom Rate';
+    dom.kpiPlatformBadge.dataset.tone = 'ok';
+    dom.kpiPlatformBadge.title = 'Manual per-holding interest rate';
+  }
 
   dom.kpiFunded.textContent = formatINR(s.funded);
   dom.kpiFundedSub.textContent = `Avg ${formatPct(s.avgRate)} p.a. · ${inrFormatter.format(s.leverage)}x lev.`;
 
   dom.kpiDailyBurn.textContent = '';
   dom.kpiDailyBurn.append(formatINR(s.dailyBurn), createEl('span', 'kpi-unit', '/day'));
-  dom.kpiDailyBurnSub.textContent = `${formatINR(s.dailyBurn * 30)} / 30 days est.`;
+  const dailyPctText = s.currentDhanFunded > 0 && s.customFundedTotal === 0
+    ? `${formatDailyPct(s.todayDhanSlab.dailyRate)}/d · `
+    : '';
+  dom.kpiDailyBurnSub.textContent = `${dailyPctText}${formatINR(s.dailyBurn * 30)}/30d`;
 
   dom.kpiCumInterest.textContent = formatINR(s.cumInterest);
   dom.kpiCumInterestSub.textContent = `Total friction: ${formatINR(s.totalFriction)}`;
@@ -986,7 +1362,6 @@ function renderSummary(s) {
   dom.kpiXirr.classList.toggle('text-loss', hasData && xirrFmt.tone === 'loss');
   dom.kpiXirrSub.textContent = `Wtd avg ${inrFormatter.format(s.weightedAvgDays)} days held`;
 
-  // Split meters
   dom.meterCapitalLabel.textContent = `Own ${formatPct(s.ownSharePct)} / MTF ${formatPct(s.fundedSharePct)}`;
   dom.meterOwnBar.style.inlineSize = `${s.ownSharePct.toFixed(2)}%`;
   dom.meterFundedBar.style.inlineSize = `${s.fundedSharePct.toFixed(2)}%`;
@@ -1001,22 +1376,25 @@ function renderSummary(s) {
 function buildDrawerContent(h) {
   const panel = createEl('div', 'drawer-panel');
 
-  // Left Summary Sidebar
   const sidebar = createEl('aside', 'drawer-sidebar');
   sidebar.setAttribute('aria-label', `${h.symbol} summary`);
 
   const sideHead = createEl('div', 'drawer-side-head');
-  sideHead.append(
-    createEl('span', 'drawer-eyebrow', 'Holding Summary'),
-    createEl('span', 'rate-chip', `${formatPct(h.interestRate)} p.a.`)
-  );
+  const rateLabel = h.platform === 'dhan'
+    ? `Dhan ${formatPct(h.interestRate)}`
+    : `Custom ${formatPct(h.interestRate)}`;
+  const rateChip = createEl('span', 'rate-chip', rateLabel);
+  rateChip.title = h.hasRateSplit
+    ? `Historical rate split: ${h.rateTooltip}`
+    : `${rateLabel} p.a. (${formatDailyPct(h.dailyRate)}/day)`;
+  sideHead.append(createEl('span', 'drawer-eyebrow', 'Holding Summary'), rateChip);
   sidebar.append(sideHead);
 
   const dl = createEl('dl', 'drawer-stat-list');
-  const addStat = (label, value, toneClass = '') => {
+  const addStat = (label, value, toneClass = '', title = '') => {
     const row = createEl('div', 'drawer-stat');
-    row.append(createEl('dt', '', label));
-    row.append(createEl('dd', toneClass, value));
+    if (title) row.title = title;
+    row.append(createEl('dt', '', label), createEl('dd', toneClass, value));
     dl.append(row);
   };
 
@@ -1025,21 +1403,17 @@ function buildDrawerContent(h) {
   addStat('Wtd Avg Days', `${inrFormatter.format(h.weightedAvgDays)} d`);
   addStat('Own Margin', `${formatINR(h.totalOwnMargin)} (${formatPct(h.marginPct)})`);
   addStat('MTF Funded', formatINR(h.totalFunded));
-  addStat('Cum. Interest', formatINR(h.cumulativeInterest), h.cumulativeInterest > 0 ? 'text-loss' : '');
+  addStat('Cum. Interest', formatINR(h.cumulativeInterest), h.cumulativeInterest > 0 ? 'text-loss' : '', h.rateTooltip);
   addStat('Brok. + Taxes', formatINR(h.totalCharges));
   addStat('True Break-Even', `₹${formatPrice(h.breakEvenPrice)}`);
   sidebar.append(dl);
 
-  // XIRR highlight card
   const xirrFmt = formatXIRR(h.xirr);
   const xirrBox = createEl('div', 'drawer-xirr-box');
   xirrBox.dataset.tone = xirrFmt.tone;
   xirrBox.title = xirrFmt.title;
   const xirrLabel = createEl('div', 'drawer-xirr-label');
-  xirrLabel.append(
-    createEl('span', '', 'Holding XIRR'),
-    createEl('span', '', 'Annualized net return')
-  );
+  xirrLabel.append(createEl('span', '', 'Holding XIRR'), createEl('span', '', 'Annualized net return'));
   const xirrVal = createEl('span', `drawer-xirr-val ${xirrFmt.tone === 'profit' ? 'text-profit' : xirrFmt.tone === 'loss' ? 'text-loss' : ''}`, xirrFmt.text);
   xirrBox.append(xirrLabel, xirrVal);
   sidebar.append(xirrBox);
@@ -1097,8 +1471,12 @@ function buildDrawerContent(h) {
     tr.append(tdMargin);
 
     const tdFriction = createEl('td', 'col-num text-loss');
+    tdFriction.title = `Rate accrual: ${t.rateTooltip}`;
     tdFriction.append(createEl('span', 'cell-primary', formatINR(t.totalFriction)));
     tdFriction.append(createEl('span', 'cell-sub', `I: ${formatINR(t.cumulativeInterest)} · C: ${formatINR(t.charges)}`));
+    if (t.rateSplitText) {
+      tdFriction.append(createEl('span', 'cell-sub rate-split-note', t.rateSplitText));
+    }
     tr.append(tdFriction);
 
     tr.append(createEl('td', `col-num ${netTone}`, formatSignedINR(t.netPnl)));
@@ -1143,13 +1521,10 @@ function buildHoldingRowPair(h) {
   const isExpanded = state.expandedSymbols.has(h.symbol);
   const drawerId = `drawer-${h.symbol.replace(/[^A-Z0-9_-]/g, '_')}`;
 
-  // 1. Summary Row
   const tr = document.createElement('tr');
   tr.className = isExpanded ? 'summary-row is-expanded' : 'summary-row';
   tr.dataset.symbol = h.symbol;
-  tr.dataset.pairKey = h.symbol;
 
-  // Store raw numeric/text sort values on cells
   const thSym = createEl('th', 'cell-symbol');
   thSym.scope = 'row';
   thSym.dataset.value = h.symbol;
@@ -1177,9 +1552,10 @@ function buildHoldingRowPair(h) {
   thSym.append(triggerWrap);
   tr.append(thSym);
 
-  const addCell = (rawVal, primary, sub = '', toneClass = '') => {
+  const addCell = (rawVal, primary, sub = '', toneClass = '', title = '') => {
     const td = createEl('td', `col-num ${toneClass}`.trim());
     td.dataset.value = String(rawVal);
+    if (title) td.title = title;
     td.append(createEl('span', 'cell-primary', primary));
     if (sub) td.append(createEl('span', 'cell-sub', sub));
     tr.append(td);
@@ -1188,8 +1564,8 @@ function buildHoldingRowPair(h) {
   addCell(h.avgBuyPrice, formatPrice(h.avgBuyPrice), `Wtd avg · ${inrFormatter.format(h.weightedAvgDays)}d`);
   addCell(h.ltp, formatPrice(h.ltp), h.ltpSource === 'live' ? 'Repo feed' : 'Manual');
   addCell(h.totalInvested, formatINR(h.totalInvested), `Own: ${formatINR(h.totalOwnMargin)} (${formatPct(h.marginPct)})`);
-  addCell(h.totalFunded, formatINR(h.totalFunded), `${formatINR(h.dailyInterest)}/day`, h.dailyInterest > 0 ? '' : '');
-  addCell(h.totalFriction, formatINR(h.totalFriction), `BE ₹${formatPrice(h.breakEvenPrice)} (${formatSignedPct(h.distanceToBePct)})`, h.totalFriction > 0 ? 'text-loss' : '');
+  addCell(h.totalFunded, formatINR(h.totalFunded), `${formatINR(h.dailyInterest)}/day · ${formatPct(h.interestRate)}`);
+  addCell(h.totalFriction, formatINR(h.totalFriction), `BE ₹${formatPrice(h.breakEvenPrice)} (${formatSignedPct(h.distanceToBePct)})`, h.totalFriction > 0 ? 'text-loss' : '', h.rateTooltip);
 
   const netTone = h.isClearing ? 'text-profit' : 'text-loss';
   addCell(h.netRealPnl, formatSignedINR(h.netRealPnl), `${formatSignedPct(h.netRoiPct)} on margin`, netTone);
@@ -1203,7 +1579,6 @@ function buildHoldingRowPair(h) {
   tdStatus.append(badge);
   tr.append(tdStatus);
 
-  // 2. Coin-style expandable drawer row directly beneath
   const drawerTr = document.createElement('tr');
   drawerTr.id = drawerId;
   drawerTr.className = isExpanded ? 'drawer-row is-open' : 'drawer-row';
@@ -1222,11 +1597,10 @@ function buildHoldingRowPair(h) {
   return [tr, drawerTr];
 }
 
-function renderFooterTotals(holdings) {
+function renderFooterTotals(s) {
   dom.tfoot.innerHTML = '';
-  if (holdings.length === 0) return;
+  if (s.stockCount === 0) return;
 
-  const s = computePortfolioSummary(holdings);
   const tr = document.createElement('tr');
   const th = createEl('th', '', `TOTAL (${s.stockCount} / ${s.totalTranches} lots)`);
   th.scope = 'row';
@@ -1235,9 +1609,9 @@ function renderFooterTotals(holdings) {
   const netTone = cleanZero(s.netPnl) > 0 ? 'text-profit' : 'text-loss';
   tr.append(createEl('td', 'col-num', '—'));
   tr.append(createEl('td', 'col-num', '—'));
-  tr.append(createEl('td', 'col-num', `${formatINR(s.invested)}`));
-  tr.append(createEl('td', 'col-num', `${formatINR(s.funded)}`));
-  tr.append(createEl('td', 'col-num text-loss', `${formatINR(s.totalFriction)}`));
+  tr.append(createEl('td', 'col-num', formatINR(s.invested)));
+  tr.append(createEl('td', 'col-num', formatINR(s.funded)));
+  tr.append(createEl('td', 'col-num text-loss', formatINR(s.totalFriction)));
   tr.append(createEl('td', `col-num ${netTone}`, `${formatSignedINR(s.netPnl)} (${formatSignedPct(s.netRoiPct)})`));
   tr.append(createEl('td', 'col-left', `${s.clearingCount}C / ${s.bleedingCount}B`));
 
@@ -1293,15 +1667,21 @@ function renderAll() {
   renderHeaderMeta();
   refreshExistingSymbolsDatalist();
 
-  const effectiveSettings = state.isShareMode ? { ...state.settings, useLive: true } : state.settings;
-  const allMetrics = state.holdings.map((h) =>
-    computeHoldingMetrics(h, state.todayISO, effectiveSettings, state.livePrices)
+  const effectiveSettings = state.isShareMode
+    ? { ...state.settings, platform: state.repoPlatform, useLive: true }
+    : state.settings;
+
+  const { holdings: allMetrics, summary } = computePortfolioMetrics(
+    state.holdings,
+    state.todayISO,
+    effectiveSettings,
+    state.livePrices,
+    state.ratesData
   );
-  const summary = computePortfolioSummary(allMetrics);
+  state.lastSummary = summary;
   renderSummary(summary);
 
   dom.localEditsBanner.hidden = !hasLocalOverrides();
-
   dom.countAll.textContent = String(allMetrics.length);
   dom.countClearing.textContent = String(summary.clearingCount);
   dom.countBleeding.textContent = String(summary.bleedingCount);
@@ -1330,13 +1710,42 @@ function renderAll() {
     frag.append(summaryRow, drawerRow);
   }
   dom.tbody.replaceChildren(frag);
-  renderFooterTotals(sorted);
+
+  // Compute totals for visible filtered holdings
+  const visibleTotals = computePortfolioMetrics(
+    state.holdings.filter((h) => sorted.some((m) => m.symbol === h.symbol)),
+    state.todayISO,
+    effectiveSettings,
+    state.livePrices,
+    state.ratesData
+  ).summary;
+  // Preserve portfolio-level net/funded totals cleanly
+  let visInvested = 0, visFunded = 0, visFriction = 0, visOwn = 0, visNet = 0, visLots = 0, visC = 0, visB = 0;
+  for (const h of sorted) {
+    visInvested += h.totalInvested;
+    visFunded += h.totalFunded;
+    visFriction += h.totalFriction;
+    visOwn += h.totalOwnMargin;
+    visNet += h.netRealPnl;
+    visLots += h.trancheCount;
+    if (h.isClearing) visC++; else visB++;
+  }
+  renderFooterTotals({
+    stockCount: sorted.length,
+    totalTranches: visLots,
+    invested: visInvested,
+    funded: visFunded,
+    totalFriction: visFriction,
+    netPnl: visNet,
+    netRoiPct: visOwn > 0 ? (visNet / visOwn) * 100 : 0,
+    clearingCount: visC,
+    bleedingCount: visB,
+    _unused: visibleTotals,
+  });
 
   if (allMetrics.length === 0) {
     dom.emptyState.hidden = false;
-    dom.emptyTitle.textContent = state.isShareMode
-      ? 'No shared MTF holdings published'
-      : 'No MTF holdings tracked yet';
+    dom.emptyTitle.textContent = state.isShareMode ? 'No shared MTF holdings published' : 'No MTF holdings tracked yet';
     dom.emptySub.textContent = state.isShareMode
       ? 'The repository file data/positions.json is currently empty.'
       : 'Add your first NSE Margin Trading Facility trade or reload baseline holdings from data/positions.json.';
@@ -1354,7 +1763,7 @@ function renderAll() {
 }
 
 /* ==========================================================================
-   Accordion Expand / Collapse (in-place CSS animation, zero re-render jank)
+   Accordion Expand / Collapse & Sort
    ========================================================================== */
 
 function toggleHoldingDrawer(symbol) {
@@ -1392,18 +1801,12 @@ dom.toggleAllDrawersBtn.addEventListener('click', () => {
   if (visibleRows.length === 0) return;
   const visibleSymbols = visibleRows.map((r) => r.dataset.symbol);
   const allOpen = visibleSymbols.every((sym) => state.expandedSymbols.has(sym));
-
   for (const sym of visibleSymbols) {
     if (allOpen) state.expandedSymbols.delete(sym);
     else state.expandedSymbols.add(sym);
   }
   renderAll();
-  dom.sortStatus.textContent = allOpen ? 'All tranche drawers collapsed' : 'All tranche drawers expanded';
 });
-
-/* ==========================================================================
-   Sortable Table (moves summary + drawer row pairs together without rebuilding)
-   ========================================================================== */
 
 function handleTableSort(button) {
   const th = button.closest('th');
@@ -1413,25 +1816,19 @@ function handleTableSort(button) {
   const type = th.dataset.type || 'text';
   const direction = th.getAttribute('aria-sort') === 'ascending' ? 'descending' : 'ascending';
 
-  for (const header of dom.table.tHead.rows[0].cells) {
-    header.removeAttribute('aria-sort');
-  }
+  for (const header of dom.table.tHead.rows[0].cells) header.removeAttribute('aria-sort');
   th.setAttribute('aria-sort', direction);
   state.sort = { colIndex, type, direction };
 
   const factor = direction === 'ascending' ? 1 : -1;
   const summaryRows = [...dom.tbody.querySelectorAll('tr.summary-row')];
-  const decorated = summaryRows.map((row) => {
-    const drawer = dom.tbody.querySelector(`tr.drawer-row[data-drawer-for="${CSS.escape(row.dataset.symbol)}"]`);
-    const cell = row.cells[colIndex];
-    const raw = cell?.dataset.value ?? cell?.textContent.trim() ?? '';
-    return { row, drawer, raw };
-  });
+  const decorated = summaryRows.map((row) => ({
+    row,
+    drawer: dom.tbody.querySelector(`tr.drawer-row[data-drawer-for="${CSS.escape(row.dataset.symbol)}"]`),
+    raw: row.cells[colIndex]?.dataset.value ?? row.cells[colIndex]?.textContent.trim() ?? '',
+  }));
 
-  decorated.sort((a, b) => {
-    if (type === 'number') return factor * (Number(a.raw) - Number(b.raw));
-    return factor * collator.compare(String(a.raw), String(b.raw));
-  });
+  decorated.sort((a, b) => (type === 'number' ? factor * (Number(a.raw) - Number(b.raw)) : factor * collator.compare(String(a.raw), String(b.raw))));
 
   const canMoveBefore = typeof dom.tbody.moveBefore === 'function';
   for (const item of decorated) {
@@ -1443,14 +1840,12 @@ function handleTableSort(button) {
       if (item.drawer) dom.tbody.appendChild(item.drawer);
     }
   }
-
   dom.sortStatus.textContent = `Sorted by ${button.textContent.trim()}, ${direction}, ${decorated.length} holdings`;
 }
 
 dom.table.addEventListener('command', (event) => {
   if (event.command === '--sort') handleTableSort(event.source);
 });
-
 if (!('commandForElement' in HTMLButtonElement.prototype)) {
   for (const button of dom.table.tHead.querySelectorAll('button[command="--sort"]')) {
     button.addEventListener('click', () => handleTableSort(button));
@@ -1464,9 +1859,7 @@ if (!('commandForElement' in HTMLButtonElement.prototype)) {
 let supportsDisplayTransition;
 function canTransitionDisplay() {
   if (supportsDisplayTransition !== undefined) return supportsDisplayTransition;
-  if (!window.CSS?.supports?.('transition-behavior', 'allow-discrete') || !document.body) {
-    return false;
-  }
+  if (!window.CSS?.supports?.('transition-behavior', 'allow-discrete') || !document.body) return false;
   const probe = document.createElement('div');
   probe.style.cssText = 'transition: display 1s allow-discrete !important; display: block;';
   document.body.appendChild(probe);
@@ -1477,20 +1870,13 @@ function canTransitionDisplay() {
   return supportsDisplayTransition;
 }
 
-function supportsTopLayerExit() {
-  return window.CSS?.supports?.('overlay', 'auto') && canTransitionDisplay();
-}
-
 async function closeModalSmooth(dialog) {
   if (!dialog.open) return;
-  if (!supportsTopLayerExit()) {
+  if (!(window.CSS?.supports?.('overlay', 'auto') && canTransitionDisplay())) {
     dialog.setAttribute('data-closing', '');
     const animations = dialog.getAnimations({ subtree: true });
     if (animations.length > 0) {
-      await Promise.race([
-        Promise.allSettled(animations.map((a) => a.finished)),
-        new Promise((r) => setTimeout(r, 400)),
-      ]);
+      await Promise.race([Promise.allSettled(animations.map((a) => a.finished)), new Promise((r) => setTimeout(r, 400))]);
     }
     if (!dialog.hasAttribute('data-closing')) return;
     dialog.removeAttribute('data-closing');
@@ -1505,13 +1891,9 @@ if (!('commandForElement' in HTMLButtonElement.prototype)) {
     const cmd = btn.getAttribute('command');
     const target = document.getElementById(btn.getAttribute('commandfor'));
     if (!target) return;
-    if (cmd === 'show-modal' && target instanceof HTMLDialogElement && !target.open) {
-      target.showModal();
-    } else if (cmd === 'close' && target instanceof HTMLDialogElement && target.open) {
-      closeModalSmooth(target);
-    } else if (cmd === 'toggle-popover' && typeof target.togglePopover === 'function') {
-      target.togglePopover();
-    }
+    if (cmd === 'show-modal' && target instanceof HTMLDialogElement && !target.open) target.showModal();
+    else if (cmd === 'close' && target instanceof HTMLDialogElement && target.open) closeModalSmooth(target);
+    else if (cmd === 'toggle-popover' && typeof target.togglePopover === 'function') target.togglePopover();
   });
 }
 
@@ -1523,32 +1905,22 @@ if (!Object.hasOwn(HTMLElement.prototype, 'popover')) {
 }
 
 dom.shareBtn.addEventListener('click', updateSharePopover);
-dom.sharePopover.addEventListener('beforetoggle', (e) => {
-  if (e.newState === 'open') updateSharePopover();
-});
+dom.sharePopover.addEventListener('beforetoggle', (e) => { if (e.newState === 'open') updateSharePopover(); });
 
 if (!('closedBy' in HTMLDialogElement.prototype)) {
-  const isOutsideDialog = (e, dialog) => {
-    const r = dialog.getBoundingClientRect();
+  const outside = (e, d) => {
+    const r = d.getBoundingClientRect();
     return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
   };
   for (const dialog of document.querySelectorAll('dialog[closedby="any"]')) {
-    let pressedOutside = false;
-    dialog.addEventListener('pointerdown', (e) => {
-      pressedOutside = isOutsideDialog(e, dialog);
-    });
-    dialog.addEventListener('pointerup', (e) => {
-      if (pressedOutside && isOutsideDialog(e, dialog)) closeModalSmooth(dialog);
-      pressedOutside = false;
-    });
+    let downOut = false;
+    dialog.addEventListener('pointerdown', (e) => { downOut = outside(e, dialog); });
+    dialog.addEventListener('pointerup', (e) => { if (downOut && outside(e, dialog)) closeModalSmooth(dialog); downOut = false; });
   }
 }
 
 for (const dialog of document.querySelectorAll('dialog')) {
-  dialog.addEventListener('cancel', (event) => {
-    event.preventDefault();
-    closeModalSmooth(dialog);
-  });
+  dialog.addEventListener('cancel', (event) => { event.preventDefault(); closeModalSmooth(dialog); });
 }
 
 /* ==========================================================================
@@ -1556,62 +1928,46 @@ for (const dialog of document.querySelectorAll('dialog')) {
    ========================================================================== */
 
 let confirmResolve = null;
-
 function askConfirm({ title, message, confirmLabel = 'Delete' }) {
   dom.confirmTitle.textContent = title;
   dom.confirmMessage.textContent = message;
   dom.confirmOkBtn.textContent = confirmLabel;
   dom.confirmDialog.returnValue = '';
   dom.confirmDialog.showModal();
-  return new Promise((resolve) => {
-    confirmResolve = resolve;
-  });
+  return new Promise((resolve) => { confirmResolve = resolve; });
 }
 
 dom.confirmDialog.addEventListener('close', () => {
-  const confirmed = dom.confirmDialog.returnValue === 'confirm';
+  const ok = dom.confirmDialog.returnValue === 'confirm';
   dom.confirmDialog.returnValue = '';
-  if (confirmResolve) {
-    const fn = confirmResolve;
-    confirmResolve = null;
-    fn(confirmed);
-  }
+  if (confirmResolve) { const fn = confirmResolve; confirmResolve = null; fn(ok); }
 });
 
 /* ==========================================================================
-   Add Position / Add Tranche / Edit Tranche Modal Logic
+   Add / Edit Position & Tranche Modal (Live Auto-Slab Projection)
    ========================================================================== */
 
 function setMarginMode(mode, convertCurrentValue = true) {
   const prevMode = state.marginMode;
   state.marginMode = mode === 'pct' ? 'pct' : 'inr';
-
   dom.marginModeInr.classList.toggle('is-active', state.marginMode === 'inr');
   dom.marginModeInr.setAttribute('aria-pressed', String(state.marginMode === 'inr'));
   dom.marginModePct.classList.toggle('is-active', state.marginMode === 'pct');
   dom.marginModePct.setAttribute('aria-pressed', String(state.marginMode === 'pct'));
-
   dom.marginAffix.textContent = state.marginMode === 'pct' ? '%' : '₹';
   dom.posMarginInput.placeholder = state.marginMode === 'pct' ? '25.00' : '25000.00';
-
   if (state.marginMode === 'pct') dom.posMarginInput.max = '100';
   else dom.posMarginInput.removeAttribute('max');
 
   if (convertCurrentValue && prevMode !== state.marginMode) {
-    const qty = Number(dom.posQty.value) || 0;
-    const buy = Number(dom.posBuyPrice.value) || 0;
-    const posVal = qty * buy;
-    const currentVal = Number(dom.posMarginInput.value);
-
-    if (posVal > 0 && Number.isFinite(currentVal) && currentVal > 0) {
-      if (state.marginMode === 'pct') {
-        dom.posMarginInput.value = Math.min(100, (currentVal / posVal) * 100).toFixed(2);
-      } else {
-        dom.posMarginInput.value = ((Math.min(100, currentVal) / 100) * posVal).toFixed(2);
-      }
+    const posVal = (Number(dom.posQty.value) || 0) * (Number(dom.posBuyPrice.value) || 0);
+    const cur = Number(dom.posMarginInput.value);
+    if (posVal > 0 && Number.isFinite(cur) && cur > 0) {
+      dom.posMarginInput.value = state.marginMode === 'pct'
+        ? Math.min(100, (cur / posVal) * 100).toFixed(2)
+        : ((Math.min(100, cur) / 100) * posVal).toFixed(2);
     }
   }
-
   updatePositionPreview();
 }
 
@@ -1631,17 +1987,18 @@ function updateSymbolModeHint() {
   if (isEditing) {
     dom.posSymbolModeHint.textContent = `Editing lot inside ${sym}.`;
     dom.posSymbolModeHint.classList.add('is-append');
+    dom.posSubmitBtn.textContent = 'Save Changes';
     return;
   }
   if (!sym) {
     dom.posSymbolModeHint.textContent = 'Enter a new NSE ticker or pick an existing one to add a tranche.';
     dom.posSymbolModeHint.classList.remove('is-append');
+    dom.posSubmitBtn.textContent = 'Save Tranche';
     return;
   }
   const existing = state.holdings.find((h) => h.symbol === sym);
   if (existing) {
-    const lotWord = existing.tranches.length === 1 ? 'tranche' : 'tranches';
-    dom.posSymbolModeHint.textContent = `Appending new tranche to existing ${sym} (${existing.tranches.length} ${lotWord}).`;
+    dom.posSymbolModeHint.textContent = `Appending new tranche to existing ${sym} (${existing.tranches.length} ${existing.tranches.length === 1 ? 'tranche' : 'tranches'}).`;
     dom.posSymbolModeHint.classList.add('is-append');
     dom.posSubmitBtn.textContent = `Add Tranche to ${sym}`;
   } else {
@@ -1656,10 +2013,14 @@ function syncFieldsWhenExistingSymbolPicked() {
   const sym = normalizeSymbol(dom.posSymbol.value);
   const existing = state.holdings.find((h) => h.symbol === sym);
   if (existing) {
-    dom.posRate.value = existing.interestRate.toFixed(2);
+    dom.posPlatform.value = normalizePlatform(existing.platform, state.settings.platform);
+    if (dom.posPlatform.value === 'custom' && Number.isFinite(Number(existing.interestRate))) {
+      dom.posRate.value = Number(existing.interestRate).toFixed(2);
+    }
     if (existing.manualLtp) dom.posManualLtp.value = existing.manualLtp.toFixed(2);
   }
   updateSymbolModeHint();
+  updatePositionPreview();
 }
 
 function updatePositionPreview() {
@@ -1667,6 +2028,9 @@ function updatePositionPreview() {
   const buy = Number(dom.posBuyPrice.value) || 0;
   const posVal = qty * buy;
   const { ownMargin, pct } = getOwnMarginFromForm(posVal);
+  const newFunded = (posVal > 0 && Number.isFinite(ownMargin) && ownMargin > 0 && ownMargin <= posVal)
+    ? posVal - ownMargin
+    : 0;
 
   if (posVal > 0 && Number.isFinite(ownMargin) && ownMargin > 0) {
     if (ownMargin > posVal) {
@@ -1674,14 +2038,44 @@ function updatePositionPreview() {
       dom.marginConvertedHint.classList.add('text-loss');
     } else {
       dom.marginConvertedHint.classList.remove('text-loss');
-      const funded = posVal - ownMargin;
       dom.marginConvertedHint.textContent = state.marginMode === 'pct'
-        ? `${formatPct(pct)} of ${formatINR(posVal)} = ${formatINR(ownMargin)} · Funded: ${formatINR(funded)}`
-        : `${formatPct(pct)} of ${formatINR(posVal)} · Funded: ${formatINR(funded)}`;
+        ? `${formatPct(pct)} of ${formatINR(posVal)} = ${formatINR(ownMargin)} · Funded: ${formatINR(newFunded)}`
+        : `${formatPct(pct)} of ${formatINR(posVal)} · Funded: ${formatINR(newFunded)}`;
     }
   } else {
     dom.marginConvertedHint.classList.remove('text-loss');
     dom.marginConvertedHint.textContent = 'Enter Quantity & Buy Price to see margin % / funded split.';
+  }
+
+  // Platform & Live Auto-Slab Badge
+  const selectedPlatform = normalizePlatform(dom.posPlatform.value, state.settings.platform);
+  const isCustom = selectedPlatform === 'custom';
+  dom.posRateWrap.hidden = !isCustom;
+  dom.posRate.required = isCustom;
+
+  let evalAnnualRate = state.settings.defaultRate;
+  if (isCustom) {
+    const customInput = Number(dom.posRate.value);
+    evalAnnualRate = Number.isFinite(customInput) && customInput >= 0 ? customInput : state.settings.defaultRate;
+    dom.posSlabBadge.dataset.tone = 'custom';
+    dom.posSlabBadge.textContent = `Custom Rate: ${formatPct(evalAnnualRate)} p.a.`;
+    dom.posSlabProjection.textContent = 'Fixed manual rate applies only to this custom holding.';
+  } else {
+    const existingFunded = getCurrentDhanFunded({
+      excludeSymbol: dom.posOriginalSymbol.value || null,
+      excludeLotId: dom.posTrancheId.value || null,
+    });
+    const projectedTotal = existingFunded + newFunded;
+    const { slab: curSlab } = getSlabForDate(state.ratesData, 'dhan', state.todayISO, existingFunded);
+    const { slab: projSlab } = getSlabForDate(state.ratesData, 'dhan', state.todayISO, projectedTotal);
+    const steppedUp = projSlab.annualRate > curSlab.annualRate;
+    evalAnnualRate = projSlab.annualRate;
+
+    dom.posSlabBadge.dataset.tone = steppedUp ? 'stepup' : 'ok';
+    dom.posSlabBadge.textContent = `Dhan Auto Slab: ${formatPct(projSlab.annualRate)} p.a. (${formatDailyPct(projSlab.dailyRate)}/day)`;
+    dom.posSlabProjection.textContent = newFunded > 0
+      ? `Dhan funded: ${formatINR(existingFunded)} + ${formatINR(newFunded)} = ${formatINR(projectedTotal)} → ${formatPct(projSlab.annualRate)} Flat Slab${steppedUp ? ' (SLAB STEP-UP!)' : ''}`
+      : `Current active Dhan funded: ${formatINR(existingFunded)} → ${formatPct(curSlab.annualRate)} Flat Slab`;
   }
 
   const sym = normalizeSymbol(dom.posSymbol.value);
@@ -1690,8 +2084,7 @@ function updatePositionPreview() {
     : null;
   const manualInput = Number(dom.posManualLtp.value);
   const evalLtp = liveRef ?? (manualInput > 0 ? manualInput : buy);
-  const annualRate = Number(dom.posRate.value);
-  const charges = Number(dom.posCharges.value) || 0;
+  const charges = Math.max(0, Number(dom.posCharges.value) || 0);
   const date = dom.posEntryDate.value || state.todayISO;
 
   if (qty <= 0 || buy <= 0 || !Number.isFinite(ownMargin) || ownMargin <= 0 || ownMargin > posVal) {
@@ -1709,30 +2102,27 @@ function updatePositionPreview() {
     return;
   }
 
-  const previewHolding = computeHoldingMetrics(
-    {
-      symbol: sym || 'PREVIEW',
-      interestRate: Number.isFinite(annualRate) && annualRate >= 0 ? annualRate : DEFAULT_RATE,
-      manualLtp: evalLtp > 0 ? evalLtp : buy,
-      tranches: [{ id: 'preview', date, qty, buyPrice: buy, ownMargin, charges: charges >= 0 ? charges : 0 }],
-    },
-    state.todayISO,
-    { useLive: false },
-    {}
-  );
-  const m = previewHolding.tranches[0];
+  const daysHeld = Math.max(1, calendarDaysBetween(date, state.todayISO));
+  const dailyInt = newFunded * (evalAnnualRate / 100 / 365);
+  const cumInt = dailyInt * daysHeld;
+  const friction = cumInt + charges;
+  const gross = (qty * evalLtp) - posVal;
+  const net = gross - friction;
+  const roi = ownMargin > 0 ? (net / ownMargin) * 100 : 0;
+  const be = qty > 0 ? (posVal + friction) / qty : 0;
+  const isClearing = cleanZero(net) > 0;
 
-  dom.pvPosVal.textContent = formatINR(m.positionValue);
-  dom.pvFunded.textContent = formatINR(m.fundedAmount);
-  dom.pvDays.textContent = `${m.daysHeld} d`;
-  dom.pvDailyInt.textContent = formatINR(m.dailyInterest);
-  dom.pvCumInt.textContent = formatINR(m.cumulativeInterest);
-  dom.pvFriction.textContent = formatINR(m.totalFriction);
-  dom.pvBreakEven.textContent = `₹${formatPrice(m.breakEvenPrice)}`;
-  dom.pvNetPnl.textContent = `${formatSignedINR(m.netPnl)} (${formatSignedPct(m.netPnlPct)})`;
-  dom.pvNetPnl.className = `preview-v ${m.isClearing ? 'text-profit' : 'text-loss'}`;
-  dom.previewStatusBadge.className = `status-badge ${m.isClearing ? 'badge-profit' : 'badge-loss'}`;
-  dom.previewStatusBadge.textContent = m.isClearing ? 'CLEARING HURDLE' : 'BLEEDING INTEREST';
+  dom.pvPosVal.textContent = formatINR(posVal);
+  dom.pvFunded.textContent = formatINR(newFunded);
+  dom.pvDays.textContent = `${daysHeld} d`;
+  dom.pvDailyInt.textContent = formatINR(dailyInt);
+  dom.pvCumInt.textContent = formatINR(cumInt);
+  dom.pvFriction.textContent = formatINR(friction);
+  dom.pvBreakEven.textContent = `₹${formatPrice(be)}`;
+  dom.pvNetPnl.textContent = `${formatSignedINR(net)} (${formatSignedPct(roi)})`;
+  dom.pvNetPnl.className = `preview-v ${isClearing ? 'text-profit' : 'text-loss'}`;
+  dom.previewStatusBadge.className = `status-badge ${isClearing ? 'badge-profit' : 'badge-loss'}`;
+  dom.previewStatusBadge.textContent = isClearing ? 'CLEARING HURDLE' : 'BLEEDING INTEREST';
 }
 
 function openAddModal(presetSymbol = '') {
@@ -1752,12 +2142,16 @@ function openAddModal(presetSymbol = '') {
     dom.positionDialogTitle.textContent = `Add Tranche · ${existing.symbol}`;
     dom.positionDialogSub.textContent = `Append a new buy lot under ${existing.symbol} (${existing.tranches.length} existing).`;
     dom.posSymbol.value = existing.symbol;
-    dom.posRate.value = existing.interestRate.toFixed(2);
+    dom.posPlatform.value = normalizePlatform(existing.platform, state.settings.platform);
+    dom.posRate.value = Number.isFinite(Number(existing.interestRate))
+      ? Number(existing.interestRate).toFixed(2)
+      : state.settings.defaultRate.toFixed(2);
     dom.posManualLtp.value = existing.manualLtp ? existing.manualLtp.toFixed(2) : '';
   } else {
     dom.positionDialogTitle.textContent = 'Add Position / Tranche';
     dom.positionDialogSub.textContent = 'Create a new stock holding or append a buy tranche to an existing symbol.';
     dom.posSymbol.value = sym;
+    dom.posPlatform.value = state.settings.platform;
     dom.posRate.value = state.settings.defaultRate.toFixed(2);
     dom.posManualLtp.value = '';
   }
@@ -1784,13 +2178,16 @@ function openEditTrancheModal(symbol, lotId) {
   dom.posSymbol.readOnly = true;
 
   dom.positionDialogTitle.textContent = `Edit Tranche · ${holding.symbol}`;
-  dom.positionDialogSub.textContent = `Updating lot from ${lot.date}. Rate & manual LTP apply to all ${holding.symbol} tranches.`;
+  dom.positionDialogSub.textContent = `Updating lot from ${lot.date}. Broker / platform applies across ${holding.symbol} tranches.`;
   dom.posSubmitBtn.textContent = 'Save Changes';
 
   dom.posEntryDate.value = lot.date;
   dom.posQty.value = String(lot.qty);
   dom.posBuyPrice.value = lot.buyPrice.toFixed(2);
-  dom.posRate.value = holding.interestRate.toFixed(2);
+  dom.posPlatform.value = normalizePlatform(holding.platform, state.settings.platform);
+  dom.posRate.value = Number.isFinite(Number(holding.interestRate))
+    ? Number(holding.interestRate).toFixed(2)
+    : state.settings.defaultRate.toFixed(2);
   dom.posCharges.value = lot.charges.toFixed(2);
   dom.posManualLtp.value = holding.manualLtp ? holding.manualLtp.toFixed(2) : '';
 
@@ -1815,7 +2212,8 @@ dom.positionForm.addEventListener('submit', (event) => {
   const date = dom.posEntryDate.value;
   const qty = Number(dom.posQty.value);
   const buyPrice = Number(dom.posBuyPrice.value);
-  const interestRate = Number(dom.posRate.value);
+  const platform = normalizePlatform(dom.posPlatform.value, state.settings.platform);
+  const customRate = platform === 'custom' ? Number(dom.posRate.value) : null;
   const charges = Number(dom.posCharges.value);
   const rawManual = dom.posManualLtp.value.trim();
   const manualLtp = rawManual === '' ? null : Number(rawManual);
@@ -1853,8 +2251,8 @@ dom.positionForm.addEventListener('submit', (event) => {
     dom.posMarginInput.focus();
     return;
   }
-  if (!Number.isFinite(interestRate) || interestRate < 0 || interestRate > 100) {
-    showFormError('Annual MTF Rate must be between 0% and 100%.');
+  if (platform === 'custom' && (!Number.isFinite(customRate) || customRate < 0 || customRate > 100)) {
+    showFormError('Custom MTF Rate must be between 0% and 100%.');
     dom.posRate.focus();
     return;
   }
@@ -1879,12 +2277,13 @@ dom.positionForm.addEventListener('submit', (event) => {
     charges: round2(charges),
   };
 
-  let holding = state.holdings.find((h) => h.symbol === symbol);
+  const holding = state.holdings.find((h) => h.symbol === symbol);
   const isEditing = Boolean(dom.posTrancheId.value);
   let toastMsg;
 
   if (holding) {
-    holding.interestRate = round2(interestRate);
+    holding.platform = platform;
+    holding.interestRate = platform === 'custom' ? round2(customRate) : null;
     if (manualLtp !== null) holding.manualLtp = round2(manualLtp);
 
     if (isEditing) {
@@ -1899,24 +2298,24 @@ dom.positionForm.addEventListener('submit', (event) => {
   } else {
     state.holdings.push({
       symbol,
-      interestRate: round2(interestRate),
+      platform,
+      interestRate: platform === 'custom' ? round2(customRate) : null,
       manualLtp: manualLtp !== null ? round2(manualLtp) : round2(buyPrice),
       tranches: [tranchePayload],
     });
     toastMsg = `Added new holding ${symbol}.`;
   }
 
-  // Auto-expand the affected stock drawer so the user immediately sees the new/edited tranche
   state.expandedSymbols.add(symbol);
-
   persistHoldings();
   renderAll();
   closeModalSmooth(dom.positionDialog);
   showToast(toastMsg, 'profit');
 });
 
-for (const input of [dom.posSymbol, dom.posEntryDate, dom.posQty, dom.posBuyPrice, dom.posMarginInput, dom.posRate, dom.posCharges, dom.posManualLtp]) {
+for (const input of [dom.posSymbol, dom.posEntryDate, dom.posQty, dom.posBuyPrice, dom.posMarginInput, dom.posPlatform, dom.posRate, dom.posCharges, dom.posManualLtp]) {
   input.addEventListener('input', updatePositionPreview);
+  input.addEventListener('change', updatePositionPreview);
 }
 dom.posSymbol.addEventListener('input', updateSymbolModeHint);
 dom.posSymbol.addEventListener('change', syncFieldsWhenExistingSymbolPicked);
@@ -1928,20 +2327,103 @@ dom.marginModeInr.addEventListener('click', () => setMarginMode('inr', true));
 dom.marginModePct.addEventListener('click', () => setMarginMode('pct', true));
 
 /* ==========================================================================
-   Settings Modal
+   Settings Modal — Active Broker Slab Table & Manual Rate Override
    ========================================================================== */
 
+function renderSettingsSlabSection() {
+  const broker = state.ratesData.dhan;
+  const activeSchedule = getEffectiveSchedule(state.ratesData, 'dhan', state.todayISO);
+  const currentDhanFunded = state.lastSummary ? state.lastSummary.currentDhanFunded : getCurrentDhanFunded();
+  const activeSlab = findFlatSlab(activeSchedule, currentDhanFunded);
+
+  dom.slabTableTitle.textContent = `${broker.name} Flat-Slab Schedule`;
+  dom.slabTableMeta.textContent = `Effective: ${activeSchedule?.effectiveFrom || '—'} · Last checked: ${broker.lastChecked || '—'}${state.ratesHasOverride ? ' · LOCAL OVERRIDE' : ''}`;
+  dom.slabHistoryCount.textContent = `${broker.history.length} ${broker.history.length === 1 ? 'schedule' : 'schedules'}`;
+  dom.resetRatesRepoBtn.hidden = !state.ratesHasOverride;
+
+  // Render current slab table
+  const tbodyFrag = document.createDocumentFragment();
+  let prevMax = 0;
+  for (let i = 0; i < (activeSchedule?.slabs.length || 0); i++) {
+    const slab = activeSchedule.slabs[i];
+    const isActive = i === activeSlab.index;
+    const tr = document.createElement('tr');
+    if (isActive) tr.className = 'is-active-slab';
+    tr.append(createEl('td', 'col-left', formatSlabRange(slab, prevMax)));
+    tr.append(createEl('td', 'col-num', formatPct(slab.annualRate)));
+    tr.append(createEl('td', 'col-num', formatDailyPct(slab.dailyRate)));
+    const tdStatus = createEl('td', 'col-left');
+    if (isActive) tdStatus.append(createEl('span', 'slab-row-pill', 'ACTIVE'));
+    else tdStatus.textContent = '—';
+    tr.append(tdStatus);
+    tbodyFrag.append(tr);
+    if (slab.maxFunded !== null) prevMax = slab.maxFunded;
+  }
+  dom.slabTableBody.replaceChildren(tbodyFrag);
+
+  // Render manual override inputs initialized from latest schedule
+  dom.overrideEffectiveDate.value = state.todayISO;
+  const edFrag = document.createDocumentFragment();
+  prevMax = 0;
+  for (let i = 0; i < (activeSchedule?.slabs.length || 0); i++) {
+    const slab = activeSchedule.slabs[i];
+    const row = createEl('div', 'override-slab-row');
+    row.dataset.index = String(i);
+    row.dataset.maxFunded = slab.maxFunded === null ? '' : String(slab.maxFunded);
+    row.append(createEl('span', 'override-slab-label mono', formatSlabRange(slab, prevMax)));
+
+    const annInput = document.createElement('input');
+    annInput.type = 'number';
+    annInput.className = 'input mono ov-annual';
+    annInput.min = '0';
+    annInput.max = '100';
+    annInput.step = '0.01';
+    annInput.value = slab.annualRate.toFixed(2);
+    annInput.setAttribute('aria-label', `Annual rate percent for ${formatSlabRange(slab, prevMax)}`);
+
+    const dayInput = document.createElement('input');
+    dayInput.type = 'number';
+    dayInput.className = 'input mono ov-daily';
+    dayInput.min = '0';
+    dayInput.max = '1';
+    dayInput.step = '0.0001';
+    dayInput.value = slab.dailyRate.toFixed(4);
+    dayInput.setAttribute('aria-label', `Daily rate percent for ${formatSlabRange(slab, prevMax)}`);
+
+    annInput.addEventListener('input', () => {
+      const val = Number(annInput.value);
+      if (Number.isFinite(val) && val >= 0) dayInput.value = (val / 365).toFixed(4);
+    });
+
+    row.append(annInput, dayInput);
+    edFrag.append(row);
+    if (slab.maxFunded !== null) prevMax = slab.maxFunded;
+  }
+  dom.overrideSlabsEditor.replaceChildren(edFrag);
+
+  // Render historical schedule log
+  const histFrag = document.createDocumentFragment();
+  histFrag.append(createEl('div', '', `Stored history (${broker.history.length}):`));
+  for (const entry of [...broker.history].reverse()) {
+    const ratesList = entry.slabs.map((s) => `${formatPct(s.annualRate)}`).join(' / ');
+    histFrag.append(createEl('div', '', `• ${entry.effectiveFrom}: ${ratesList}`));
+  }
+  dom.rateHistoryList.replaceChildren(histFrag);
+}
+
 function populateSettingsModal() {
+  dom.settingPlatform.value = state.settings.platform;
   dom.settingDefaultRate.value = state.settings.defaultRate.toFixed(2);
   dom.settingUseLive.checked = state.settings.useLive;
   renderSettingsSyncStatus();
+  renderSettingsSlabSection();
 }
 
 function renderSettingsSyncStatus() {
   const box = dom.settingsSyncStatus;
   if (state.refreshing) {
     box.dataset.tone = 'neutral';
-    box.textContent = 'Refreshing data/positions.json and data/prices.json...';
+    box.textContent = 'Refreshing positions.json, prices.json, and rates.json...';
     return;
   }
   if (state.priceMeta.error && state.priceMeta.count === 0) {
@@ -1951,11 +2433,11 @@ function renderSettingsSyncStatus() {
   }
   if (state.priceMeta.lastUpdated) {
     box.dataset.tone = 'profit';
-    box.textContent = `data/prices.json · Last updated ${state.priceMeta.lastUpdated} · ${state.priceMeta.count} quote(s) available.`;
+    box.textContent = `data/prices.json · ${state.priceMeta.lastUpdated} (${state.priceMeta.count} quotes) · Rates checked ${state.ratesData.dhan.lastChecked}`;
     return;
   }
   box.dataset.tone = 'neutral';
-  box.textContent = 'No automated prices loaded yet. Run the GitHub Actions workflow to populate data/prices.json.';
+  box.textContent = 'No automated prices loaded yet. Run GitHub Actions to populate data/prices.json.';
 }
 
 function showSyncBanner(message, tone = 'success') {
@@ -1967,17 +2449,79 @@ function showSyncBanner(message, tone = 'success') {
 dom.settingsBtn.addEventListener('click', populateSettingsModal);
 dom.settingsRefreshBtn.addEventListener('click', () => loadRepoData({ notify: true }));
 
+dom.applyRateOverrideBtn.addEventListener('click', () => {
+  const effDate = dom.overrideEffectiveDate.value;
+  if (!isValidISODate(effDate)) {
+    showToast('Select a valid Effective From date.', 'loss');
+    return;
+  }
+  const rows = [...dom.overrideSlabsEditor.querySelectorAll('.override-slab-row')];
+  const newSlabs = [];
+  for (const row of rows) {
+    const rawMax = row.dataset.maxFunded;
+    const maxFunded = rawMax === '' ? null : Number(rawMax);
+    const annualRate = Number(row.querySelector('.ov-annual').value);
+    const dailyRate = Number(row.querySelector('.ov-daily').value);
+    if (!Number.isFinite(annualRate) || annualRate < 0 || annualRate > 100) {
+      showToast('Enter valid annual % values (0–100).', 'loss');
+      return;
+    }
+    newSlabs.push({
+      maxFunded,
+      annualRate: round2(annualRate),
+      dailyRate: Number.isFinite(dailyRate) && dailyRate >= 0 ? round4(dailyRate) : round4(annualRate / 365),
+    });
+  }
+
+  const nextRates = cloneRates(state.ratesData);
+  nextRates.dhan.history = nextRates.dhan.history.filter((e) => e.effectiveFrom !== effDate);
+  nextRates.dhan.history.push({ effectiveFrom: effDate, slabs: newSlabs });
+  nextRates.dhan.history.sort((a, b) => collator.compare(a.effectiveFrom, b.effectiveFrom));
+  nextRates.dhan.lastChecked = `${state.todayISO} (manual override)`;
+
+  state.ratesData = sanitizeRatesData(nextRates);
+  state.ratesHasOverride = true;
+  safeWriteJSON(STORAGE_KEYS.ratesOverride, state.ratesData);
+  renderAll();
+  renderSettingsSlabSection();
+  showToast(`Applied Dhan rate revision effective ${effDate}.`, 'profit');
+});
+
+dom.exportRatesBtn.addEventListener('click', () => {
+  const blob = new Blob([JSON.stringify(state.ratesData, null, 2) + '\n'], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'rates.json';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  showToast('Exported rates.json for data/rates.json.', 'profit');
+});
+
+dom.resetRatesRepoBtn.addEventListener('click', () => {
+  try { localStorage.removeItem(STORAGE_KEYS.ratesOverride); } catch { /* ignore */ }
+  state.ratesData = cloneRates(state.repoRatesData);
+  state.ratesHasOverride = false;
+  renderAll();
+  renderSettingsSlabSection();
+  showToast('Reset rates to repository data/rates.json.', 'profit');
+});
+
 dom.settingsForm.addEventListener('submit', (event) => {
   event.preventDefault();
   const rate = Number(dom.settingDefaultRate.value);
   state.settings = {
-    defaultRate: Number.isFinite(rate) && rate >= 0 && rate <= 100 ? round2(rate) : DEFAULT_RATE,
+    platform: normalizePlatform(dom.settingPlatform.value, DEFAULT_PLATFORM),
+    defaultRate: Number.isFinite(rate) && rate >= 0 && rate <= 100 ? round2(rate) : DEFAULT_CUSTOM_RATE,
     useLive: dom.settingUseLive.checked,
   };
   persistSettings();
+  persistHoldings();
   renderAll();
   closeModalSmooth(dom.settingsDialog);
-  showToast('Settings saved.', 'profit');
+  showToast(`Settings saved (platform: ${state.settings.platform}).`, 'profit');
 });
 
 /* ==========================================================================
@@ -1994,12 +2538,8 @@ function legacyCopy(text) {
   field.style.cssText = 'position:fixed;inset-block-start:0;opacity:0';
   document.body.append(field);
   field.select();
-  try {
-    return document.execCommand('copy');
-  } finally {
-    field.remove();
-    previousFocus?.focus({ preventScroll: true });
-  }
+  try { return document.execCommand('copy'); }
+  finally { field.remove(); previousFocus?.focus({ preventScroll: true }); }
 }
 
 function reportCopy(button, ok) {
@@ -2013,9 +2553,7 @@ function reportCopy(button, ok) {
   if (tip) tip.textContent = '';
   void button.offsetWidth;
   button.setAttribute(ok ? 'data-copied' : 'data-failed', '');
-  requestAnimationFrame(() => {
-    if (tip) tip.textContent = message;
-  });
+  requestAnimationFrame(() => { if (tip) tip.textContent = message; });
   copyTimers.set(button, setTimeout(() => {
     button.removeAttribute('data-copied');
     button.removeAttribute('data-failed');
@@ -2027,19 +2565,12 @@ async function copyTargetText(button, target) {
   if (!button || !target) return;
   const text = target.matches('input, textarea') ? target.value : target.innerText.trim();
   if (!text) return;
-  try {
-    await navigator.clipboard.writeText(text);
-    reportCopy(button, true);
-  } catch {
-    if (legacyCopy(text)) reportCopy(button, true);
-    else reportCopy(button, false);
-  }
+  try { await navigator.clipboard.writeText(text); reportCopy(button, true); }
+  catch { reportCopy(button, legacyCopy(text)); }
 }
 
 if ('CommandEvent' in window) {
-  document.addEventListener('command', (event) => {
-    if (event.command === '--copy') copyTargetText(event.source, event.target);
-  }, true);
+  document.addEventListener('command', (event) => { if (event.command === '--copy') copyTargetText(event.source, event.target); }, true);
 } else {
   document.addEventListener('click', (event) => {
     if (event.defaultPrevented) return;
@@ -2055,7 +2586,7 @@ if ('CommandEvent' in window) {
    ========================================================================== */
 
 function exportPositionsJson() {
-  const payload = serializeHoldingsForExport(state.holdings);
+  const payload = serializePortfolioForExport(state.settings.platform, state.holdings);
   const blob = new Blob([JSON.stringify(payload, null, 2) + '\n'], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -2065,40 +2596,34 @@ function exportPositionsJson() {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-  const lotCount = payload.reduce((acc, h) => acc + h.tranches.length, 0);
-  showToast(`Exported ${payload.length} holding(s) / ${lotCount} tranche(s) as positions.json.`, 'profit');
+  const lotCount = payload.positions.reduce((acc, h) => acc + h.tranches.length, 0);
+  showToast(`Exported ${payload.positions.length} holding(s) / ${lotCount} tranche(s) as positions.json.`, 'profit');
 }
 
 async function handleImportFile(file) {
   if (!file || state.isShareMode) return;
   try {
-    const text = await file.text();
-    const parsed = JSON.parse(text);
-    const rawList = Array.isArray(parsed) ? parsed : parsed?.positions;
-    if (!Array.isArray(rawList)) {
-      throw new Error('JSON must be a holdings array (grouped tranches or legacy flat format).');
+    const parsed = JSON.parse(await file.text());
+    if (!Array.isArray(parsed) && !Array.isArray(parsed?.positions)) {
+      throw new Error('JSON must contain a positions array.');
     }
-
-    const cleaned = normalizeHoldings(rawList);
-    if (rawList.length > 0 && cleaned.length === 0) {
-      throw new Error('No valid MTF holdings or tranches found in file.');
-    }
-
-    const lotCount = cleaned.reduce((acc, h) => acc + h.tranches.length, 0);
+    const { platform, holdings } = normalizePortfolioPayload(parsed, state.settings.platform);
+    const lotCount = holdings.reduce((acc, h) => acc + h.tranches.length, 0);
     if (state.holdings.length > 0) {
       const ok = await askConfirm({
         title: 'Import positions.json?',
-        message: `Replace your current ${state.holdings.length} holding(s) with ${cleaned.length} holding(s) (${lotCount} tranches) from "${file.name}"?`,
+        message: `Replace your current ${state.holdings.length} holding(s) with ${holdings.length} holding(s) (${lotCount} tranches) from "${file.name}"?`,
         confirmLabel: 'Replace Book',
       });
       if (!ok) return;
     }
-
-    state.holdings = cleaned;
+    state.settings.platform = platform;
+    state.holdings = holdings;
+    persistSettings();
     persistHoldings();
     renderAll();
     if (dom.settingsDialog.open) populateSettingsModal();
-    showToast(`Imported ${cleaned.length} holding(s) / ${lotCount} tranche(s).`, 'profit');
+    showToast(`Imported ${holdings.length} holding(s) / ${lotCount} tranche(s).`, 'profit');
   } catch (err) {
     showToast(`Import failed: ${err?.message || 'Invalid JSON file.'}`, 'loss');
   } finally {
@@ -2118,12 +2643,13 @@ async function resetToRepoPositions() {
     confirmLabel: 'Reset Book',
   });
   if (!ok) return;
-  state.holdings = normalizeHoldings(serializeHoldingsForExport(state.repoHoldings));
-  try {
-    localStorage.removeItem(STORAGE_KEYS.positions);
-  } catch {
-    // ignore storage errors
-  }
+  state.settings.platform = state.repoPlatform;
+  state.holdings = normalizePortfolioPayload(
+    serializePortfolioForExport(state.repoPlatform, state.repoHoldings),
+    state.repoPlatform
+  ).holdings;
+  try { localStorage.removeItem(STORAGE_KEYS.positions); } catch { /* ignore */ }
+  persistSettings();
   renderAll();
   showToast('Reset to repository data/positions.json.', 'profit');
 }
@@ -2133,57 +2659,32 @@ async function resetToRepoPositions() {
    ========================================================================== */
 
 const queuedToasts = [];
-
 function showToast(message, tone = 'neutral') {
-  if (document.querySelector('dialog[open]')) {
-    queuedToasts.push({ message, tone });
-    return;
-  }
-
+  if (document.querySelector('dialog[open]')) { queuedToasts.push({ message, tone }); return; }
   const toast = createEl('div', 'toast-item');
   toast.dataset.tone = tone;
-  const textSpan = createEl('span', '', message);
   const closeBtn = createEl('button', 'toast-close', '×');
   closeBtn.type = 'button';
   closeBtn.setAttribute('aria-label', 'Dismiss notification');
-
-  toast.append(textSpan, closeBtn);
+  toast.append(createEl('span', '', message), closeBtn);
   dom.toastRegion.append(toast);
-
-  if (typeof document.ariaNotify === 'function') {
-    document.ariaNotify(message);
-  } else {
+  if (typeof document.ariaNotify === 'function') document.ariaNotify(message);
+  else {
     dom.toastLiveFallback.textContent = '';
-    requestAnimationFrame(() => {
-      dom.toastLiveFallback.textContent = message;
-    });
+    requestAnimationFrame(() => { dom.toastLiveFallback.textContent = message; });
   }
-
   let timer = null;
-  const dismiss = () => {
-    clearTimeout(timer);
-    toast.remove();
-  };
+  const dismiss = () => { clearTimeout(timer); toast.remove(); };
   const schedule = () => {
     clearTimeout(timer);
-    timer = setTimeout(() => {
-      if (toast.contains(document.activeElement)) {
-        schedule();
-        return;
-      }
-      dismiss();
-    }, 4500);
+    timer = setTimeout(() => { if (toast.contains(document.activeElement)) schedule(); else dismiss(); }, 4500);
   };
-
   closeBtn.addEventListener('click', dismiss);
   toast.addEventListener('pointerenter', () => clearTimeout(timer));
   toast.addEventListener('pointerleave', schedule);
   toast.addEventListener('focusin', () => clearTimeout(timer));
   toast.addEventListener('focusout', schedule);
-
-  while (dom.toastRegion.children.length > 3) {
-    dom.toastRegion.firstElementChild.remove();
-  }
+  while (dom.toastRegion.children.length > 3) dom.toastRegion.firstElementChild.remove();
   schedule();
 }
 
@@ -2218,13 +2719,10 @@ dom.dismissSyncBannerBtn.addEventListener('click', () => { dom.syncBanner.hidden
 
 dom.settingsClearAllBtn.addEventListener('click', async () => {
   if (state.isShareMode) return;
-  if (state.holdings.length === 0) {
-    showToast('No holdings to clear.', 'neutral');
-    return;
-  }
+  if (state.holdings.length === 0) { showToast('No holdings to clear.', 'neutral'); return; }
   const ok = await askConfirm({
     title: 'Clear all holdings?',
-    message: `Remove all ${state.holdings.length} holding(s) from your local browser book? You can always reset back to data/positions.json.`,
+    message: `Remove all ${state.holdings.length} holding(s) from your local browser book? You can reset back to data/positions.json anytime.`,
     confirmLabel: 'Clear All',
   });
   if (!ok) return;
@@ -2235,30 +2733,18 @@ dom.settingsClearAllBtn.addEventListener('click', async () => {
   showToast('Local holdings cleared.', 'neutral');
 });
 
-// Delegated clicks for row expand/collapse & per-tranche actions
 dom.tbody.addEventListener('click', async (event) => {
   const actionBtn = event.target.closest('button[data-action]');
   if (actionBtn) {
     const { action, symbol, lotId } = actionBtn.dataset;
-    if (action === 'toggle-drawer') {
-      toggleHoldingDrawer(symbol);
-      return;
-    }
+    if (action === 'toggle-drawer') { toggleHoldingDrawer(symbol); return; }
     if (state.isShareMode) return;
-
-    if (action === 'add-tranche') {
-      openAddModal(symbol);
-      return;
-    }
-    if (action === 'edit-tranche') {
-      openEditTrancheModal(symbol, lotId);
-      return;
-    }
+    if (action === 'add-tranche') { openAddModal(symbol); return; }
+    if (action === 'edit-tranche') { openEditTrancheModal(symbol, lotId); return; }
     if (action === 'delete-tranche') {
       const holding = state.holdings.find((h) => h.symbol === symbol);
       const lot = holding?.tranches.find((t) => t.id === lotId);
       if (!holding || !lot) return;
-
       const isLast = holding.tranches.length === 1;
       const ok = await askConfirm({
         title: isLast ? `Delete final tranche & remove ${symbol}?` : `Delete ${symbol} tranche?`,
@@ -2268,7 +2754,6 @@ dom.tbody.addEventListener('click', async (event) => {
         confirmLabel: 'Delete Tranche',
       });
       if (!ok) return;
-
       holding.tranches = holding.tranches.filter((t) => t.id !== lotId);
       if (holding.tranches.length === 0) {
         state.holdings = state.holdings.filter((h) => h.symbol !== symbol);
@@ -2280,32 +2765,18 @@ dom.tbody.addEventListener('click', async (event) => {
       return;
     }
   }
-
-  // Clicking anywhere on a summary row toggles its drawer
   const summaryRow = event.target.closest('tr.summary-row');
-  if (summaryRow && summaryRow.dataset.symbol) {
-    toggleHoldingDrawer(summaryRow.dataset.symbol);
-  }
+  if (summaryRow && summaryRow.dataset.symbol) toggleHoldingDrawer(summaryRow.dataset.symbol);
 });
 
-dom.searchInput.addEventListener('input', (event) => {
-  state.searchQuery = event.target.value;
-  renderAll();
-});
-
+dom.searchInput.addEventListener('input', (event) => { state.searchQuery = event.target.value; renderAll(); });
 for (const pill of dom.filterPills) {
-  pill.addEventListener('click', () => {
-    state.filterStatus = pill.dataset.filter || 'all';
-    renderAll();
-  });
+  pill.addEventListener('click', () => { state.filterStatus = pill.dataset.filter || 'all'; renderAll(); });
 }
 
 setInterval(() => {
   const nowISO = getTodayISO();
-  if (nowISO !== state.todayISO) {
-    state.todayISO = nowISO;
-    renderAll();
-  }
+  if (nowISO !== state.todayISO) { state.todayISO = nowISO; renderAll(); }
 }, 60_000);
 
 /* ==========================================================================
@@ -2318,7 +2789,6 @@ function init() {
   } else {
     state.settings = sanitizeSettings(safeReadJSON(STORAGE_KEYS.settings, DEFAULT_SETTINGS));
   }
-
   updateSharePopover();
   renderAll();
   loadRepoData({ isInitial: true, notify: false });
