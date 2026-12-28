@@ -1041,7 +1041,7 @@ th[aria-sort="descending"] .sort-indicator {
 
 .col-left { text-align: left; }
 .col-num { text-align: right; }
-.col-status { inline-size: auto; }
+.col-move-be { inline-size: auto; }
 
 /* Sticky left Symbol header */
 .terminal-table thead th.col-sticky {
@@ -1247,16 +1247,9 @@ th[aria-sort="descending"] .sort-indicator {
   line-height: 1.25;
 }
 
-.be-sub {
-  color: var(--text-secondary);
-}
-
-.be-sep {
-  color: var(--text-dim);
-}
-
 .be-move {
-  font-weight: 500;
+  font-weight: 700;
+  white-space: nowrap;
 }
 
 .be-move.is-bleeding {
@@ -2669,15 +2662,6 @@ dialog form {
 
   .tranche-table tbody td {
     padding: 14px 5px;
-  }
-
-  .be-sep {
-    display: none;
-  }
-
-  .be-move {
-    display: block;
-    margin-block-start: 1px;
   }
 }
 

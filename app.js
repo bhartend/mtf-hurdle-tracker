@@ -881,6 +881,7 @@ function computePortfolioMetrics(holdings, todayISO, settings, livePrices, rates
     const hMarginPct = hInvested > 0 ? (hOwnMargin / hInvested) * 100 : 0;
     const hLev = hOwnMargin > 0 ? hInvested / hOwnMargin : null;
     const hBe = hQty > 0 ? (hInvested + hFriction) / hQty : 0;
+    const hBeGapPct = hBe > 0 ? ((evalLtp - hBe) / hBe) * 100 : 0;
     const hBeGapPerShare = hBe - evalLtp;
     const hMoveToBePct = evalLtp > 0 ? ((hBe - evalLtp) / evalLtp) * 100 : 0;
     const hWtdDays = hInvested > 0 ? hWeightedDays / hInvested : 0;
@@ -922,6 +923,7 @@ function computePortfolioMetrics(holdings, todayISO, settings, livePrices, rates
       roiOnValuePct: hRoiOnVal,
       isPledge: hIsPledge,
       breakEvenPrice: hBe,
+      beGapPct: hBeGapPct,
       beGapPerShare: hBeGapPerShare,
       moveToBePct: hMoveToBePct,
       distanceToBePct: hMoveToBePct,
@@ -1818,33 +1820,45 @@ function buildHoldingRowPair(h) {
   tr.append(tdInv);
 
   addCell(h.totalFunded, formatINR(h.totalFunded), `${formatINR(h.dailyInterest)}/day · ${formatPct(h.interestRate)}`);
-  const tdFric = createEl('td', `col-num ${h.totalFriction > 0 ? 'text-loss' : ''}`.trim());
-  tdFric.dataset.value = String(h.totalFriction);
   const gapAbs = Math.abs(h.beGapPerShare);
   const moveAbs = Math.abs(h.moveToBePct);
-  const beSub = createEl('span', 'cell-sub be-sub');
-  beSub.append(`BE ₹${formatPrice(h.breakEvenPrice)}`);
-  const beSep = createEl('span', 'be-sep', ' · ');
-  let beMoveSpan;
-  let beTitle;
+  let frictionSub;
+  let frictionTitle;
+  let moveText;
+  let moveClass;
+  let moveSub;
+  let moveTitle;
   if (h.ltpSource === 'pending') {
-    beMoveSpan = createEl('span', 'be-move is-flat', 'est.');
-    beTitle = `No live quote yet — Break-Even ₹${formatPrice(h.breakEvenPrice)}`;
+    frictionSub = `BE ₹${formatPrice(h.breakEvenPrice)} (est.)`;
+    frictionTitle = `No live quote yet — Break-Even ₹${formatPrice(h.breakEvenPrice)}`;
+    moveText = '—';
+    moveClass = 'is-flat';
+    moveSub = 'No live quote';
+    moveTitle = frictionTitle;
   } else if (moveAbs < 0.005) {
-    beMoveSpan = createEl('span', 'be-move is-flat', 'at BE');
-    beTitle = `At exact break-even (LTP ₹${formatPrice(h.evalLtp)} = BE ₹${formatPrice(h.breakEvenPrice)})`;
+    frictionSub = `BE ₹${formatPrice(h.breakEvenPrice)} (${formatSignedPct(h.beGapPct)})`;
+    frictionTitle = `At exact break-even (LTP ₹${formatPrice(h.evalLtp)} = BE ₹${formatPrice(h.breakEvenPrice)})`;
+    moveText = 'at BE';
+    moveClass = 'is-flat';
+    moveSub = '₹0.00/sh';
+    moveTitle = frictionTitle;
   } else if (h.isClearing) {
-    beMoveSpan = createEl('span', 'be-move is-clearing', `↓ ${formatSignedPct(h.moveToBePct)} cushion`);
-    beTitle = `₹${formatPrice(gapAbs)}/sh cushion (${formatSignedPct(h.moveToBePct)} from LTP ₹${formatPrice(h.evalLtp)} to BE ₹${formatPrice(h.breakEvenPrice)})`;
+    frictionSub = `BE ₹${formatPrice(h.breakEvenPrice)} (${formatSignedPct(h.beGapPct)})`;
+    frictionTitle = `LTP ₹${formatPrice(h.evalLtp)} is ${formatSignedPct(h.beGapPct)} above BE ₹${formatPrice(h.breakEvenPrice)}`;
+    moveText = `↓ ${formatSignedPct(h.moveToBePct)} cushion`;
+    moveClass = 'is-clearing';
+    moveSub = `${formatSignedINR(h.beGapPerShare)}/sh`;
+    moveTitle = `₹${formatPrice(gapAbs)}/sh cushion (${formatSignedPct(h.moveToBePct)} from LTP ₹${formatPrice(h.evalLtp)} to BE ₹${formatPrice(h.breakEvenPrice)})`;
   } else {
-    beMoveSpan = createEl('span', 'be-move is-bleeding', `↑ +${inrFormatter.format(moveAbs)}% to BE`);
-    beTitle = `Need +₹${formatPrice(gapAbs)}/sh (+${inrFormatter.format(moveAbs)}% from LTP ₹${formatPrice(h.evalLtp)}) to reach BE ₹${formatPrice(h.breakEvenPrice)}`;
+    frictionSub = `BE ₹${formatPrice(h.breakEvenPrice)} (${formatSignedPct(h.beGapPct)})`;
+    frictionTitle = `LTP ₹${formatPrice(h.evalLtp)} is ${formatSignedPct(h.beGapPct)} vs BE ₹${formatPrice(h.breakEvenPrice)}`;
+    moveText = `↑ +${inrFormatter.format(moveAbs)}% to BE`;
+    moveClass = 'is-bleeding';
+    moveSub = `${formatSignedINR(h.beGapPerShare)}/sh`;
+    moveTitle = `Need +₹${formatPrice(gapAbs)}/sh (+${inrFormatter.format(moveAbs)}% from LTP ₹${formatPrice(h.evalLtp)}) to reach BE ₹${formatPrice(h.breakEvenPrice)}`;
   }
-  if (h.rateTooltip) beTitle += `\nRate accrual: ${h.rateTooltip}`;
-  beSub.append(beSep, beMoveSpan);
-  tdFric.title = beTitle;
-  tdFric.append(createEl('span', 'cell-primary', formatINR(h.totalFriction)), beSub);
-  tr.append(tdFric);
+  if (h.rateTooltip) frictionTitle += `\nRate accrual: ${h.rateTooltip}`;
+  addCell(h.totalFriction, formatINR(h.totalFriction), frictionSub, h.totalFriction > 0 ? 'text-loss' : '', frictionTitle);
 
   const netTone = h.isClearing ? 'text-profit' : 'text-loss';
   const roiSub = h.isPledge
@@ -1855,14 +1869,14 @@ function buildHoldingRowPair(h) {
     : '';
   addCell(h.netRealPnl, formatSignedINR(h.netRealPnl), roiSub, netTone, pnlTitle);
 
-  const tdStatus = createEl('td', 'col-left col-status');
-  tdStatus.dataset.value = h.statusSortKey;
-  const badge = createEl('span', `status-badge ${h.isClearing ? 'badge-profit' : 'badge-loss'}`);
-  const dot = createEl('span', 'badge-dot');
-  dot.setAttribute('aria-hidden', 'true');
-  badge.append(dot, h.statusLabel);
-  tdStatus.append(badge);
-  tr.append(tdStatus);
+  const tdMoveBe = createEl('td', 'col-num col-move-be');
+  tdMoveBe.dataset.value = h.ltpSource === 'pending' ? '-999999' : String(h.moveToBePct);
+  tdMoveBe.title = moveTitle;
+  tdMoveBe.append(
+    createEl('span', `cell-primary be-move ${moveClass}`, moveText),
+    createEl('span', 'cell-sub', moveSub),
+  );
+  tr.append(tdMoveBe);
 
   const drawerTr = document.createElement('tr');
   drawerTr.id = drawerId;
@@ -1899,7 +1913,7 @@ function renderFooterTotals(s) {
   tr.append(createEl('td', 'col-num text-loss', formatINR(s.totalFriction)));
   const footPct = s.netRoiPct !== null ? formatSignedPct(s.netRoiPct) : `${formatSignedPct(s.roiOnValuePct)} val`;
   tr.append(createEl('td', `col-num ${netTone}`, `${formatSignedINR(s.netPnl)} (${footPct})`));
-  tr.append(createEl('td', 'col-left', `${s.clearingCount}C / ${s.bleedingCount}B`));
+  tr.append(createEl('td', 'col-num', `${s.clearingCount}C / ${s.bleedingCount}B`));
 
   dom.tfoot.append(tr);
 }
@@ -1916,7 +1930,7 @@ function sortHoldingObjects(holdings) {
       case 4: return h.totalFunded;
       case 5: return h.totalFriction;
       case 6: return h.netRealPnl;
-      case 7: return h.statusSortKey;
+      case 7: return h.ltpSource === 'pending' ? -999999 : h.moveToBePct;
       default: return h.symbol;
     }
   };
