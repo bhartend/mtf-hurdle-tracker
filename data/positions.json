@@ -24,6 +24,16 @@
       "manualLtp": null,
       "tranches": [
         {
+          "id": "lot-f6a82bb7",
+          "date": "2026-11-17",
+          "qty": 26,
+          "buyPrice": 375.85,
+          "ownMargin": 9772.1,
+          "charges": 22.62,
+          "chargesAuto": true,
+          "chargesIncludePledge": true
+        },
+        {
           "id": "lot-8b868455",
           "date": "2026-12-23",
           "qty": 25,
@@ -53,23 +63,6 @@
       ]
     },
     {
-      "symbol": "JSWSTEEL",
-      "platform": "dhan",
-      "manualLtp": null,
-      "tranches": [
-        {
-          "id": "lot-3901c722",
-          "date": "2026-12-22",
-          "qty": 10,
-          "buyPrice": 1310.09,
-          "ownMargin": 0,
-          "charges": 91.1,
-          "chargesAuto": true,
-          "chargesIncludePledge": true
-        }
-      ]
-    },
-    {
       "symbol": "LUPIN",
       "platform": "dhan",
       "manualLtp": null,
@@ -81,6 +74,50 @@
           "buyPrice": 2121.19,
           "ownMargin": 0,
           "charges": 109.14,
+          "chargesAuto": true,
+          "chargesIncludePledge": true
+        }
+      ]
+    },
+    {
+      "symbol": "EIHOTEL",
+      "platform": "dhan",
+      "manualLtp": null,
+      "tranches": [
+        {
+          "id": "lot-03250146",
+          "date": "2026-11-16",
+          "qty": 34,
+          "buyPrice": 310.85,
+          "ownMargin": 10568.9,
+          "charges": 24.97,
+          "chargesAuto": true,
+          "chargesIncludePledge": true
+        },
+        {
+          "id": "lot-03465db2",
+          "date": "2027-01-01",
+          "qty": 30,
+          "buyPrice": 349.75,
+          "ownMargin": 0,
+          "charges": 85.37,
+          "chargesAuto": true,
+          "chargesIncludePledge": true
+        }
+      ]
+    },
+    {
+      "symbol": "BEL",
+      "platform": "dhan",
+      "manualLtp": null,
+      "tranches": [
+        {
+          "id": "lot-47e330a4",
+          "date": "2027-01-01",
+          "qty": 30,
+          "buyPrice": 404.55,
+          "ownMargin": 0,
+          "charges": 89.01,
           "chargesAuto": true,
           "chargesIncludePledge": true
         }
