@@ -205,6 +205,17 @@
         </div>
       </section>
 
+      <!-- Remote Newer Conflict Banner (Owner Mode when unsaved local edits exist) -->
+      <div id="remote-newer-banner" class="banner banner-info owner-only" role="alert" hidden>
+        <p class="banner-text" id="remote-newer-banner-text">
+          GitHub has a newer copy of <code>data/positions.json</code> while you have unsaved local edits.
+        </p>
+        <div class="banner-actions">
+          <button type="button" id="banner-pull-latest-btn" class="btn btn-xs btn-primary">Pull Latest from GitHub</button>
+          <button type="button" id="banner-keep-local-btn" class="btn btn-xs btn-secondary">Keep Local</button>
+        </div>
+      </div>
+
       <!-- Local Edits vs Repo Baseline Banner (Owner Mode) -->
       <div id="local-edits-banner" class="banner banner-info owner-only" hidden>
         <p class="banner-text">
@@ -696,7 +707,8 @@
       </div>
       <p id="confirm-dialog-message" class="confirm-message"></p>
       <div class="modal-footer">
-        <button type="submit" value="cancel" class="btn btn-ghost" autofocus>Cancel</button>
+        <button type="submit" value="cancel" id="confirm-dialog-cancel" class="btn btn-ghost" autofocus>Cancel</button>
+        <button type="submit" value="alt" id="confirm-dialog-alt" class="btn btn-secondary" hidden>Pull Latest First</button>
         <button type="submit" value="confirm" id="confirm-dialog-ok" class="btn btn-danger">Delete</button>
       </div>
     </form>

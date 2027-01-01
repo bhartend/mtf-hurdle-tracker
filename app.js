@@ -11,6 +11,7 @@ const STORAGE_KEYS = {
   settings: 'mtf_hurdle_settings_v2',
   ratesOverride: 'mtf_hurdle_rates_override_v1',
   githubSync: 'mtf_hurdle_github_sync_v1',
+  syncMeta: 'mtf_hurdle_sync_meta_v1',
 };
 
 const DEFAULT_GITHUB_SYNC = {
@@ -450,10 +451,51 @@ function sanitizeTranche(raw) {
   return out;
 }
 
+function normalizeIsoTimestamp(value) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const ms = Date.parse(trimmed);
+  if (!Number.isFinite(ms)) return null;
+  return trimmed;
+}
+
+function compareSyncTimestamps(remoteIso, localIso) {
+  const remoteNorm = normalizeIsoTimestamp(remoteIso);
+  const localNorm = normalizeIsoTimestamp(localIso);
+  if (!remoteNorm) return 0;
+  if (!localNorm) return 1;
+  const remoteMs = Date.parse(remoteNorm);
+  const localMs = Date.parse(localNorm);
+  if (remoteMs > localMs) return 1;
+  if (remoteMs < localMs) return -1;
+  return 0;
+}
+
+function formatSyncTime(iso) {
+  const norm = normalizeIsoTimestamp(iso);
+  if (!norm) return 'unknown time';
+  try {
+    return new Intl.DateTimeFormat('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      day: '2-digit',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    }).format(new Date(norm)) + ' IST';
+  } catch {
+    return norm;
+  }
+}
+
 function normalizePortfolioPayload(rawInput, fallbackPlatform = DEFAULT_PLATFORM) {
   const platform = (!Array.isArray(rawInput) && rawInput && typeof rawInput === 'object')
     ? normalizePlatform(rawInput.platform, fallbackPlatform)
     : fallbackPlatform;
+  const lastSyncedAt = (!Array.isArray(rawInput) && rawInput && typeof rawInput === 'object')
+    ? normalizeIsoTimestamp(rawInput.lastSyncedAt)
+    : null;
 
   const list = Array.isArray(rawInput)
     ? rawInput
@@ -510,50 +552,55 @@ function normalizePortfolioPayload(rawInput, fallbackPlatform = DEFAULT_PLATFORM
   for (const h of holdings) {
     h.tranches.sort((a, b) => collator.compare(a.date, b.date) || collator.compare(a.id, b.id));
   }
-  return { platform, holdings };
+  return { platform, holdings, lastSyncedAt };
 }
 
-function serializePortfolioForExport(platform, holdings) {
-  return {
+function serializePortfolioForExport(platform, holdings, options = {}) {
+  const outPayload = {
     platform: normalizePlatform(platform),
-    positions: holdings.map((h) => {
-      const plat = normalizePlatform(h.platform, platform);
-      const out = {
-        symbol: normalizeSymbol(h.symbol),
-        platform: plat,
-      };
-      if (plat === 'custom') {
-        out.interestRate = round2(Number.isFinite(Number(h.interestRate)) ? Number(h.interestRate) : DEFAULT_CUSTOM_RATE);
-      }
-      out.manualLtp = (Number.isFinite(h.manualLtp) && h.manualLtp > 0)
-        ? round2(h.manualLtp)
-        : null;
-      out.tranches = h.tranches.map((t) => {
-        const lot = {
-          id: t.id,
-          date: t.date,
-          qty: Number(t.qty),
-          buyPrice: round2(t.buyPrice),
-          ownMargin: round2(t.ownMargin),
-          charges: round2(t.charges),
-        };
-        if (t.chargesAuto === true) {
-          lot.chargesAuto = true;
-          lot.chargesIncludePledge = t.chargesIncludePledge !== false;
-        } else if (t.chargesAuto === false) {
-          lot.chargesAuto = false;
-        }
-        if (t.platform === 'dhan' || t.platform === 'custom') {
-          lot.platform = t.platform;
-          if (t.platform === 'custom' && Number.isFinite(Number(t.customRate))) {
-            lot.customRate = round2(t.customRate);
-          }
-        }
-        return lot;
-      });
-      return out;
-    }),
   };
+  const syncedAt = normalizeIsoTimestamp(options?.lastSyncedAt);
+  if (syncedAt) {
+    outPayload.lastSyncedAt = syncedAt;
+  }
+  outPayload.positions = holdings.map((h) => {
+    const plat = normalizePlatform(h.platform, platform);
+    const out = {
+      symbol: normalizeSymbol(h.symbol),
+      platform: plat,
+    };
+    if (plat === 'custom') {
+      out.interestRate = round2(Number.isFinite(Number(h.interestRate)) ? Number(h.interestRate) : DEFAULT_CUSTOM_RATE);
+    }
+    out.manualLtp = (Number.isFinite(h.manualLtp) && h.manualLtp > 0)
+      ? round2(h.manualLtp)
+      : null;
+    out.tranches = h.tranches.map((t) => {
+      const lot = {
+        id: t.id,
+        date: t.date,
+        qty: Number(t.qty),
+        buyPrice: round2(t.buyPrice),
+        ownMargin: round2(t.ownMargin),
+        charges: round2(t.charges),
+      };
+      if (t.chargesAuto === true) {
+        lot.chargesAuto = true;
+        lot.chargesIncludePledge = t.chargesIncludePledge !== false;
+      } else if (t.chargesAuto === false) {
+        lot.chargesAuto = false;
+      }
+      if (t.platform === 'dhan' || t.platform === 'custom') {
+        lot.platform = t.platform;
+        if (t.platform === 'custom' && Number.isFinite(Number(t.customRate))) {
+          lot.customRate = round2(t.customRate);
+        }
+      }
+      return lot;
+    });
+    return out;
+  });
+  return outPayload;
 }
 
 function portfolioSignature(platform, holdings) {
@@ -1063,6 +1110,10 @@ const state = {
   holdings: [],
   repoHoldings: [],
   repoPlatform: DEFAULT_PLATFORM,
+  repoSyncedAt: null,
+  localSyncedAt: null,
+  hasUnsavedEdits: false,
+  dismissedRemoteSyncedAt: null,
   repoLoaded: false,
   ratesData: cloneRates(DEFAULT_RATES_FALLBACK),
   repoRatesData: cloneRates(DEFAULT_RATES_FALLBACK),
@@ -1086,14 +1137,68 @@ const state = {
   refreshing: false,
 };
 
+function loadSyncMeta() {
+  const raw = safeReadJSON(STORAGE_KEYS.syncMeta, null);
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { lastSyncedAt: null, hasUnsavedEdits: null, dismissedRemoteSyncedAt: null };
+  }
+  return {
+    lastSyncedAt: normalizeIsoTimestamp(raw.lastSyncedAt),
+    hasUnsavedEdits: typeof raw.hasUnsavedEdits === 'boolean' ? raw.hasUnsavedEdits : null,
+    dismissedRemoteSyncedAt: normalizeIsoTimestamp(raw.dismissedRemoteSyncedAt),
+  };
+}
+
+function persistSyncMeta() {
+  if (state.isShareMode) return;
+  safeWriteJSON(STORAGE_KEYS.syncMeta, {
+    lastSyncedAt: state.localSyncedAt,
+    hasUnsavedEdits: state.hasUnsavedEdits === true,
+    dismissedRemoteSyncedAt: state.dismissedRemoteSyncedAt,
+  });
+}
+
 function persistGithubSync() {
   if (state.isShareMode) return;
   safeWriteJSON(STORAGE_KEYS.githubSync, sanitizeGithubSync(state.githubSync));
 }
 
-function persistHoldings() {
+function persistHoldings({ markDirty = true, lastSyncedAt = undefined } = {}) {
   if (state.isShareMode) return;
-  safeWriteJSON(STORAGE_KEYS.positions, serializePortfolioForExport(state.settings.platform, state.holdings));
+  if (lastSyncedAt !== undefined) {
+    state.localSyncedAt = normalizeIsoTimestamp(lastSyncedAt);
+  }
+  if (markDirty) {
+    state.hasUnsavedEdits = true;
+  }
+  safeWriteJSON(
+    STORAGE_KEYS.positions,
+    serializePortfolioForExport(state.settings.platform, state.holdings, { lastSyncedAt: state.localSyncedAt })
+  );
+  persistSyncMeta();
+}
+
+function applyRemotePortfolioSnapshot(normalized, { persist = true } = {}) {
+  const clean = normalizePortfolioPayload(
+    serializePortfolioForExport(normalized.platform, normalized.holdings, { lastSyncedAt: normalized.lastSyncedAt }),
+    normalized.platform
+  );
+  state.repoPlatform = clean.platform;
+  state.repoHoldings = clean.holdings;
+  state.repoSyncedAt = clean.lastSyncedAt;
+  state.repoLoaded = true;
+  state.settings.platform = clean.platform;
+  state.holdings = normalizePortfolioPayload(
+    serializePortfolioForExport(clean.platform, clean.holdings),
+    clean.platform
+  ).holdings;
+  state.localSyncedAt = clean.lastSyncedAt;
+  state.hasUnsavedEdits = false;
+  state.dismissedRemoteSyncedAt = null;
+  if (persist && !state.isShareMode) {
+    persistSettings();
+    persistHoldings({ markDirty: false, lastSyncedAt: clean.lastSyncedAt });
+  }
 }
 
 function persistSettings() {
@@ -1178,6 +1283,10 @@ const dom = {
   meterBleedingBar: document.getElementById('meter-bleeding-bar'),
 
   // Banners
+  remoteNewerBanner: document.getElementById('remote-newer-banner'),
+  remoteNewerBannerText: document.getElementById('remote-newer-banner-text'),
+  bannerPullLatestBtn: document.getElementById('banner-pull-latest-btn'),
+  bannerKeepLocalBtn: document.getElementById('banner-keep-local-btn'),
   localEditsBanner: document.getElementById('local-edits-banner'),
   bannerGhPushBtn: document.getElementById('banner-gh-push-btn'),
   bannerExportBtn: document.getElementById('banner-export-btn'),
@@ -1292,6 +1401,8 @@ const dom = {
   confirmDialog: document.getElementById('confirm-dialog'),
   confirmTitle: document.getElementById('confirm-dialog-title'),
   confirmMessage: document.getElementById('confirm-dialog-message'),
+  confirmCancelBtn: document.getElementById('confirm-dialog-cancel'),
+  confirmAltBtn: document.getElementById('confirm-dialog-alt'),
   confirmOkBtn: document.getElementById('confirm-dialog-ok'),
 
   // Toast
@@ -1343,12 +1454,17 @@ async function loadRepoData({ isInitial = false, notify = false } = {}) {
     fetchRepoJSON(DATA_URLS.rates),
   ]);
 
+  let autoPulledRemote = false;
+  let remoteNewerWithEdits = false;
+  let repoNormalized = null;
+
   if (posResult.status === 'fulfilled') {
     const raw = posResult.value;
     if (Array.isArray(raw) || Array.isArray(raw?.positions)) {
-      const normalized = normalizePortfolioPayload(raw, DEFAULT_PLATFORM);
-      state.repoPlatform = normalized.platform;
-      state.repoHoldings = normalized.holdings;
+      repoNormalized = normalizePortfolioPayload(raw, DEFAULT_PLATFORM);
+      state.repoPlatform = repoNormalized.platform;
+      state.repoHoldings = repoNormalized.holdings;
+      state.repoSyncedAt = repoNormalized.lastSyncedAt;
       state.repoLoaded = true;
     } else {
       positionsError = 'data/positions.json invalid format.';
@@ -1400,38 +1516,85 @@ async function loadRepoData({ isInitial = false, notify = false } = {}) {
 
   if (state.isShareMode) {
     state.settings = { ...DEFAULT_SETTINGS, platform: state.repoPlatform, useLive: true };
-    if (!positionsError) {
+    if (!positionsError && repoNormalized) {
       state.holdings = normalizePortfolioPayload(
         serializePortfolioForExport(state.repoPlatform, state.repoHoldings),
         state.repoPlatform
       ).holdings;
+      state.localSyncedAt = state.repoSyncedAt;
     }
   } else if (isInitial) {
     const rawLocal = localStorage.getItem(STORAGE_KEYS.positions);
+    const syncMeta = loadSyncMeta();
+    state.dismissedRemoteSyncedAt = syncMeta.dismissedRemoteSyncedAt;
+
     if (rawLocal === null) {
-      state.settings.platform = state.repoPlatform;
-      state.holdings = normalizePortfolioPayload(
-        serializePortfolioForExport(state.repoPlatform, state.repoHoldings),
-        state.repoPlatform
-      ).holdings;
+      if (!positionsError && repoNormalized) {
+        applyRemotePortfolioSnapshot(repoNormalized, { persist: true });
+      }
     } else {
+      let localValid = false;
+      let localNormalized = null;
       try {
         const parsed = JSON.parse(rawLocal);
-        const normalized = normalizePortfolioPayload(parsed, state.settings.platform);
-        state.holdings = normalized.holdings;
+        localNormalized = normalizePortfolioPayload(parsed, state.settings.platform);
+        state.holdings = localNormalized.holdings;
+        state.localSyncedAt = syncMeta.lastSyncedAt || localNormalized.lastSyncedAt || null;
+        localValid = true;
       } catch {
-        state.holdings = normalizePortfolioPayload(
-          serializePortfolioForExport(state.repoPlatform, state.repoHoldings),
-          state.repoPlatform
-        ).holdings;
+        if (!positionsError && repoNormalized) {
+          applyRemotePortfolioSnapshot(repoNormalized, { persist: true });
+        }
+      }
+
+      if (localValid) {
+        if (syncMeta.hasUnsavedEdits !== null) {
+          state.hasUnsavedEdits = syncMeta.hasUnsavedEdits;
+        } else if (!positionsError && repoNormalized) {
+          // Upgrade path for legacy localStorage created before syncMeta existed
+          state.hasUnsavedEdits =
+            portfolioSignature(state.settings.platform, state.holdings) !==
+            portfolioSignature(state.repoPlatform, state.repoHoldings);
+        } else {
+          state.hasUnsavedEdits = false;
+        }
+
+        if (!positionsError && repoNormalized) {
+          const remoteIsNewer = compareSyncTimestamps(state.repoSyncedAt, state.localSyncedAt) > 0;
+          if (remoteIsNewer) {
+            if (!state.hasUnsavedEdits) {
+              const hadLocalStamp = Boolean(state.localSyncedAt);
+              applyRemotePortfolioSnapshot(repoNormalized, { persist: true });
+              if (hadLocalStamp) autoPulledRemote = true;
+            } else {
+              remoteNewerWithEdits = true;
+            }
+          } else if (!state.hasUnsavedEdits && !state.localSyncedAt && state.repoSyncedAt) {
+            state.localSyncedAt = state.repoSyncedAt;
+            persistHoldings({ markDirty: false, lastSyncedAt: state.repoSyncedAt });
+          } else if (syncMeta.hasUnsavedEdits === null) {
+            persistSyncMeta();
+          }
+        }
       }
     }
-  } else if (!hasLocalOverrides() && !positionsError) {
-    state.settings.platform = state.repoPlatform;
-    state.holdings = normalizePortfolioPayload(
-      serializePortfolioForExport(state.repoPlatform, state.repoHoldings),
-      state.repoPlatform
-    ).holdings;
+  } else if (!positionsError && repoNormalized) {
+    const remoteIsNewer = compareSyncTimestamps(state.repoSyncedAt, state.localSyncedAt) > 0;
+    if (remoteIsNewer) {
+      if (!state.hasUnsavedEdits) {
+        applyRemotePortfolioSnapshot(repoNormalized, { persist: true });
+        autoPulledRemote = true;
+      } else {
+        // Re-surface conflict banner on explicit refresh
+        if (notify) {
+          state.dismissedRemoteSyncedAt = null;
+          persistSyncMeta();
+        }
+        remoteNewerWithEdits = true;
+      }
+    } else if (!state.hasUnsavedEdits && !hasLocalOverrides()) {
+      applyRemotePortfolioSnapshot(repoNormalized, { persist: true });
+    }
   }
 
   state.refreshing = false;
@@ -1444,11 +1607,22 @@ async function loadRepoData({ isInitial = false, notify = false } = {}) {
     if (pricesError || positionsError || ratesError) {
       showSyncBanner(`Feed warning — ${[pricesError, positionsError, ratesError].filter(Boolean).join(' · ')}`, 'error');
       showToast('Some repo JSON files could not be refreshed.', 'loss');
+    } else if (autoPulledRemote) {
+      const stamp = state.repoSyncedAt ? ` (${formatSyncTime(state.repoSyncedAt)})` : '';
+      showSyncBanner(`Auto-pulled newer portfolio from GitHub${stamp} and refreshed ${state.priceMeta.count} quote(s).`, 'success');
+      showToast('Updated portfolio & prices from GitHub.', 'profit');
+    } else if (remoteNewerWithEdits) {
+      const stamp = state.priceMeta.lastUpdated ? ` (${state.priceMeta.lastUpdated})` : '';
+      showSyncBanner(`Refreshed ${state.priceMeta.count} quote(s)${stamp}. GitHub also has a newer positions.json — review banner above.`, 'info');
+      showToast('Prices refreshed — GitHub has a newer portfolio copy.', 'neutral');
     } else {
       const stamp = state.priceMeta.lastUpdated ? ` (${state.priceMeta.lastUpdated})` : '';
       showSyncBanner(`Refreshed ${state.priceMeta.count} quote(s) and broker slab schedule${stamp}.`, 'success');
       showToast('Prices & rates refreshed.', 'profit');
     }
+  } else if (autoPulledRemote && !state.isShareMode) {
+    const stamp = state.repoSyncedAt ? ` (${formatSyncTime(state.repoSyncedAt)})` : '';
+    showToast(`Auto-synced newer portfolio from GitHub${stamp}.`, 'profit');
   } else if (isInitial && state.isShareMode && positionsError) {
     showSyncBanner(`Unable to load shared portfolio: ${positionsError}`, 'error');
   }
@@ -2114,6 +2288,19 @@ function renderAll() {
   state.lastSummary = summary;
   renderSummary(summary);
 
+  const showRemoteNewer =
+    !state.isShareMode &&
+    state.repoLoaded &&
+    state.hasUnsavedEdits &&
+    compareSyncTimestamps(state.repoSyncedAt, state.localSyncedAt) > 0 &&
+    state.dismissedRemoteSyncedAt !== state.repoSyncedAt;
+  dom.remoteNewerBanner.hidden = !showRemoteNewer;
+  if (showRemoteNewer) {
+    const remoteStamp = formatSyncTime(state.repoSyncedAt);
+    const localStamp = state.localSyncedAt ? ` (this browser: ${formatSyncTime(state.localSyncedAt)})` : ' (this browser: unstamped)';
+    dom.remoteNewerBannerText.textContent = `GitHub has a newer copy of data/positions.json (${remoteStamp})${localStamp} while you have unsaved local edits.`;
+  }
+
   dom.localEditsBanner.hidden = !state.settings.ownerSyncEnabled || !hasLocalOverrides();
   dom.countAll.textContent = String(allMetrics.length);
   dom.countClearing.textContent = String(summary.clearingCount);
@@ -2362,19 +2549,31 @@ for (const dialog of document.querySelectorAll('dialog')) {
    ========================================================================== */
 
 let confirmResolve = null;
-function askConfirm({ title, message, confirmLabel = 'Delete' }) {
+function askConfirmChoice({ title, message, confirmLabel = 'Delete', altLabel = '', cancelLabel = 'Cancel' }) {
   dom.confirmTitle.textContent = title;
   dom.confirmMessage.textContent = message;
+  dom.confirmCancelBtn.textContent = cancelLabel;
+  if (altLabel) {
+    dom.confirmAltBtn.textContent = altLabel;
+    dom.confirmAltBtn.hidden = false;
+  } else {
+    dom.confirmAltBtn.hidden = true;
+  }
   dom.confirmOkBtn.textContent = confirmLabel;
   dom.confirmDialog.returnValue = '';
   dom.confirmDialog.showModal();
   return new Promise((resolve) => { confirmResolve = resolve; });
 }
 
+async function askConfirm({ title, message, confirmLabel = 'Delete' }) {
+  const result = await askConfirmChoice({ title, message, confirmLabel });
+  return result === 'confirm';
+}
+
 dom.confirmDialog.addEventListener('close', () => {
-  const ok = dom.confirmDialog.returnValue === 'confirm';
+  const choice = dom.confirmDialog.returnValue || 'cancel';
   dom.confirmDialog.returnValue = '';
-  if (confirmResolve) { const fn = confirmResolve; confirmResolve = null; fn(ok); }
+  if (confirmResolve) { const fn = confirmResolve; confirmResolve = null; fn(choice); }
 });
 
 /* ==========================================================================
@@ -3024,6 +3223,16 @@ function encodeBase64Utf8(str) {
   return btoa(binary);
 }
 
+function decodeBase64Utf8(b64) {
+  const clean = String(b64 || '').replace(/\s+/g, '');
+  const binary = atob(clean);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new TextDecoder().decode(bytes);
+}
+
 function setGithubSyncBusy(busy, label = 'Save & Push to GitHub') {
   state.githubSyncing = busy;
   for (const btn of [dom.bannerGhPushBtn, dom.settingsGhPushBtn]) {
@@ -3070,12 +3279,12 @@ async function pushPositionsToGitHub({ fromSettings = false } = {}) {
     'X-GitHub-Api-Version': '2022-11-28',
   };
 
-  setGithubSyncBusy(true, 'Pushing...');
-  showToast('Pushing positions.json...', 'neutral');
-  dom.ghSyncStatusText.textContent = 'Pushing positions.json...';
+  setGithubSyncBusy(true, 'Checking...');
+  showToast('Checking GitHub copy...', 'neutral');
+  dom.ghSyncStatusText.textContent = 'Checking remote positions.json...';
 
   try {
-    // 1. Fetch current file sha (if present)
+    // 1. Fetch current file sha + remote lastSyncedAt (if present)
     const getRes = await fetch(`${apiBase}/contents/${encodedPath}?ref=${encodedBranch}`, {
       method: 'GET',
       headers,
@@ -3083,9 +3292,20 @@ async function pushPositionsToGitHub({ fromSettings = false } = {}) {
     });
 
     let currentSha = null;
+    let remoteNormalized = null;
     if (getRes.ok) {
       const existing = await getRes.json();
       currentSha = existing && typeof existing.sha === 'string' ? existing.sha : null;
+      if (existing && typeof existing.content === 'string' && existing.encoding === 'base64') {
+        try {
+          const parsedRemote = JSON.parse(decodeBase64Utf8(existing.content));
+          if (Array.isArray(parsedRemote) || Array.isArray(parsedRemote?.positions)) {
+            remoteNormalized = normalizePortfolioPayload(parsedRemote, DEFAULT_PLATFORM);
+          }
+        } catch {
+          remoteNormalized = null;
+        }
+      }
     } else if (getRes.status !== 404) {
       if (getRes.status === 401 || getRes.status === 403) {
         throw new Error(`GitHub auth failed (HTTP ${getRes.status}) — check token expiry and Contents: Read & Write permission.`);
@@ -3093,8 +3313,44 @@ async function pushPositionsToGitHub({ fromSettings = false } = {}) {
       throw new Error(`Could not read ${cfg.path} on GitHub (HTTP ${getRes.status}).`);
     }
 
+    // Prevent accidental blind overwrite if GitHub has a newer copy than this browser
+    const remoteSyncedAt = remoteNormalized?.lastSyncedAt || null;
+    if (remoteSyncedAt && compareSyncTimestamps(remoteSyncedAt, state.localSyncedAt) > 0) {
+      setGithubSyncBusy(false, 'Save & Push to GitHub');
+      const remoteLabel = formatSyncTime(remoteSyncedAt);
+      const localLabel = state.localSyncedAt ? formatSyncTime(state.localSyncedAt) : 'unstamped';
+      const choice = await askConfirmChoice({
+        title: 'GitHub has a newer copy',
+        message: `GitHub has a newer copy (${remoteLabel}) than this browser (${localLabel}). Overwrite anyway, or Pull Latest first?`,
+        cancelLabel: 'Cancel',
+        altLabel: 'Pull Latest First',
+        confirmLabel: 'Overwrite Anyway',
+      });
+      if (choice === 'alt') {
+        applyRemotePortfolioSnapshot(remoteNormalized, { persist: true });
+        renderAll();
+        if (dom.settingsDialog.open) populateSettingsModal();
+        dom.ghSyncBadge.dataset.tone = 'profit';
+        dom.ghSyncBadge.textContent = 'Pulled latest';
+        dom.ghSyncStatusText.textContent = `Pulled latest ${cfg.path} (${remoteLabel}).`;
+        showSyncBanner(`Pulled latest positions.json from GitHub (${remoteLabel}).`, 'success');
+        showToast('Pulled latest positions.json from GitHub.', 'profit');
+        return;
+      }
+      if (choice !== 'confirm') {
+        dom.ghSyncStatusText.textContent = 'Push cancelled — GitHub has a newer copy.';
+        showToast('Push cancelled to avoid overwriting newer GitHub data.', 'neutral');
+        return;
+      }
+    }
+
     // 2. Commit updated data/positions.json (never includes token or localStorage settings)
-    const payload = serializePortfolioForExport(state.settings.platform, state.holdings);
+    setGithubSyncBusy(true, 'Pushing...');
+    showToast('Pushing positions.json...', 'neutral');
+    dom.ghSyncStatusText.textContent = 'Pushing positions.json...';
+
+    const newSyncedAt = new Date().toISOString();
+    const payload = serializePortfolioForExport(state.settings.platform, state.holdings, { lastSyncedAt: newSyncedAt });
     const jsonText = JSON.stringify(payload, null, 2) + '\n';
     const putBody = {
       message: `Update ${cfg.path} via MTF Hurdle Tracker`,
@@ -3119,11 +3375,9 @@ async function pushPositionsToGitHub({ fromSettings = false } = {}) {
       throw new Error(`Failed to commit ${cfg.path} (HTTP ${putRes.status}).`);
     }
 
-    // Update repo baseline snapshot immediately so "Local edits active" banner clears
+    // Update repo + local baseline snapshot immediately so banners clear
     const syncedNorm = normalizePortfolioPayload(payload, state.settings.platform);
-    state.repoPlatform = syncedNorm.platform;
-    state.repoHoldings = syncedNorm.holdings;
-    state.repoLoaded = true;
+    applyRemotePortfolioSnapshot(syncedNorm, { persist: true });
     renderAll();
 
     // 3. Dispatch update_prices.yml workflow
@@ -3276,9 +3530,12 @@ dom.settingOwnerSync.addEventListener('change', () => {
 
 dom.settingsForm.addEventListener('submit', (event) => {
   event.preventDefault();
+  const prevPlatform = state.settings.platform;
+  const nextPlatform = normalizePlatform(dom.settingPlatform.value, DEFAULT_PLATFORM);
+  const platformChanged = prevPlatform !== nextPlatform;
   const rate = Number(dom.settingDefaultRate.value);
   state.settings = {
-    platform: normalizePlatform(dom.settingPlatform.value, DEFAULT_PLATFORM),
+    platform: nextPlatform,
     defaultRate: Number.isFinite(rate) && rate >= 0 && rate <= 100 ? round2(rate) : DEFAULT_CUSTOM_RATE,
     useLive: dom.settingUseLive.checked,
     ownerSyncEnabled: dom.settingOwnerSync.checked,
@@ -3288,7 +3545,9 @@ dom.settingsForm.addEventListener('submit', (event) => {
     state.githubSync = readGithubSyncFromForm();
     persistGithubSync();
   }
-  persistHoldings();
+  if (platformChanged) {
+    persistHoldings({ markDirty: true });
+  }
   renderAll();
   closeModalSmooth(dom.settingsDialog);
   showToast(`Settings saved (platform: ${state.settings.platform}).`, 'profit');
@@ -3356,7 +3615,9 @@ if ('CommandEvent' in window) {
    ========================================================================== */
 
 function exportPositionsJson() {
-  const payload = serializePortfolioForExport(state.settings.platform, state.holdings);
+  const payload = serializePortfolioForExport(state.settings.platform, state.holdings, {
+    lastSyncedAt: new Date().toISOString(),
+  });
   const blob = new Blob([JSON.stringify(payload, null, 2) + '\n'], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -3377,7 +3638,7 @@ async function handleImportFile(file) {
     if (!Array.isArray(parsed) && !Array.isArray(parsed?.positions)) {
       throw new Error('JSON must contain a positions array.');
     }
-    const { platform, holdings } = normalizePortfolioPayload(parsed, state.settings.platform);
+    const { platform, holdings, lastSyncedAt } = normalizePortfolioPayload(parsed, state.settings.platform);
     const lotCount = holdings.reduce((acc, h) => acc + h.tranches.length, 0);
     if (state.holdings.length > 0) {
       const ok = await askConfirm({
@@ -3389,8 +3650,9 @@ async function handleImportFile(file) {
     }
     state.settings.platform = platform;
     state.holdings = holdings;
+    state.dismissedRemoteSyncedAt = null;
     persistSettings();
-    persistHoldings();
+    persistHoldings({ markDirty: true, lastSyncedAt: lastSyncedAt || state.localSyncedAt });
     renderAll();
     if (dom.settingsDialog.open) populateSettingsModal();
     showToast(`Imported ${holdings.length} holding(s) / ${lotCount} tranche(s).`, 'profit');
@@ -3399,6 +3661,40 @@ async function handleImportFile(file) {
   } finally {
     dom.importFileInput.value = '';
   }
+}
+
+async function pullLatestFromRepo({ confirmOverwrite = false } = {}) {
+  if (state.isShareMode || !state.repoLoaded) {
+    showToast('Repo data/positions.json is not available yet.', 'loss');
+    return;
+  }
+  const repoLots = state.repoHoldings.reduce((acc, h) => acc + h.tranches.length, 0);
+  if (confirmOverwrite) {
+    const ok = await askConfirm({
+      title: 'Pull latest from GitHub?',
+      message: `Discard unsaved local edits and load ${state.repoHoldings.length} holding(s) (${repoLots} tranches) from GitHub's data/positions.json?`,
+      confirmLabel: 'Pull Latest',
+    });
+    if (!ok) return;
+  }
+  applyRemotePortfolioSnapshot({
+    platform: state.repoPlatform,
+    holdings: state.repoHoldings,
+    lastSyncedAt: state.repoSyncedAt,
+  }, { persist: true });
+  renderAll();
+  if (dom.settingsDialog.open) populateSettingsModal();
+  const stamp = state.repoSyncedAt ? ` (${formatSyncTime(state.repoSyncedAt)})` : '';
+  showSyncBanner(`Pulled latest positions.json from GitHub${stamp}.`, 'success');
+  showToast('Pulled latest positions.json from GitHub.', 'profit');
+}
+
+function keepLocalOverRemote() {
+  if (state.isShareMode || !state.repoLoaded) return;
+  state.dismissedRemoteSyncedAt = state.repoSyncedAt;
+  persistSyncMeta();
+  renderAll();
+  showToast('Kept local edits. Push will still check for remote conflicts.', 'neutral');
 }
 
 async function resetToRepoPositions() {
@@ -3413,13 +3709,11 @@ async function resetToRepoPositions() {
     confirmLabel: 'Reset Book',
   });
   if (!ok) return;
-  state.settings.platform = state.repoPlatform;
-  state.holdings = normalizePortfolioPayload(
-    serializePortfolioForExport(state.repoPlatform, state.repoHoldings),
-    state.repoPlatform
-  ).holdings;
-  try { localStorage.removeItem(STORAGE_KEYS.positions); } catch { /* ignore */ }
-  persistSettings();
+  applyRemotePortfolioSnapshot({
+    platform: state.repoPlatform,
+    holdings: state.repoHoldings,
+    lastSyncedAt: state.repoSyncedAt,
+  }, { persist: true });
   renderAll();
   showToast('Reset to repository data/positions.json.', 'profit');
 }
@@ -3571,6 +3865,8 @@ for (const inp of [dom.ghRepoInput, dom.ghBranchInput]) {
     dom.ghTargetSummary.textContent = `${r} · ${b}`;
   });
 }
+dom.bannerPullLatestBtn.addEventListener('click', () => pullLatestFromRepo({ confirmOverwrite: true }));
+dom.bannerKeepLocalBtn.addEventListener('click', keepLocalOverRemote);
 dom.bannerExportBtn.addEventListener('click', exportPositionsJson);
 dom.settingsAutoCalcChargesBtn.addEventListener('click', autoCalcAllCharges);
 dom.settingsExportBtn.addEventListener('click', exportPositionsJson);
